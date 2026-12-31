@@ -43,6 +43,8 @@ pub struct Talk {
     speech: Speech = Speech { whole: true }
     /// The last line of the log is still being spoken.
     speaking: bool = false
+    /// This line has shown its face.
+    faced: bool = false
     /// The chat server owes a reply.
     asked: bool = false
     /// The current speech comes from the chat server and may still grow.
@@ -118,6 +120,7 @@ priv fn Talk.start(mut t: Talk, mut s: State, raw: str, whole: bool, now: u64) {
     t.finish(mut s, now)
     t.speech = Speech { raw: raw.clone(), whole }
     t.speaking = true
+    t.faced = false
     s.log.push(Line { who: .Femme, text: "" })
 }
 
@@ -188,7 +191,7 @@ priv fn Talk.do_now(mut t: Talk, mut s: State, mut actor: live2d.Actor, order: O
             if t.asked { return refusal("Femme is answering already") }
             if text.trim() == "" { return refusal("the text is empty") }
             let raw = text.trim().clone()
-            for (names, name, kind) in [(t.gestures.clone(), motion.clone(), "gesture"), (t.faces.clone(), face.clone(), "expression")] {
+            for (names, name, kind) in [(t.motions.clone(), motion.clone(), "motion"), (t.faces.clone(), face.clone(), "expression")] {
                 if name == "" { continue }
                 if known(names, name) is .Some(n) { raw = "[$n] $raw" } else { return refusal("no $kind named $name; there are ${listed(names)}") }
             }
@@ -250,7 +253,14 @@ pub fn Talk.go_on(mut t: Talk, mut s: State, mut actor: live2d.Actor, mut d: doo
     let done = false
     let open: f32 = 0.0
     if t.speaking {
-        for tag in t.speech.step(dt, t.tags) { t.react(mut actor, tag, now) }
+        for tag in t.speech.step(dt, t.tags) {
+        // one face for a line, however many tags the writer put in
+        if t.faces.contains(tag) {
+            if t.faced { continue }
+            t.faced = true
+        }
+        t.react(mut actor, tag, now)
+    }
         open = t.speech.mouth
         let last = s.log.len() - 1
         if s.log[last].text.len() != t.speech.shown.len() {

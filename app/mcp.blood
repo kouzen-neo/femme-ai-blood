@@ -19,7 +19,7 @@ const NAME_ONLY: str = r#"{"type":"object","properties":{"name":{"type":"string"
 
 priv fn tools() -> Vec<mcp.Tool> fails { mcp.Error } {
     [
-        mcp.Tool.new("femme_say", "Femme says this in her window, with moving lips. Leave out expression and motion in ordinary answers: her resting face fits those. For a real reaction use one; it passes by itself after a few seconds. Names come from femme_state. A tag such as [Joy] inside the text shows a face right there.", mcp.Schema.parse(r#"{"type":"object","properties":{"text":{"type":"string"},"expression":{"type":"string"},"motion":{"type":"string"}},"required":["text"]}"#)?)
+        mcp.Tool.new("femme_say", "Femme says this in her window, with moving lips. Leave out expression and motion in ordinary answers: her resting face fits those. For a real reaction use one; it passes by itself after a few seconds. Names come from femme_state. A tag such as [Joy] inside the text shows a face right there. One face per line: only the first counts.", mcp.Schema.parse(r#"{"type":"object","properties":{"text":{"type":"string"},"expression":{"type":"string"},"motion":{"type":"string"}},"required":["text"]}"#)?)
         mcp.Tool.new("femme_wait", "Waits up to `seconds` for the next message the person writes to Femme and returns it. Empty when none came; call it again to keep listening. Answer with femme_say.", mcp.Schema.parse(r#"{"type":"object","properties":{"seconds":{"type":"integer","minimum":0,"maximum":3600}}}"#)?)
         mcp.Tool.new("femme_expression", "Changes Femme's face. \"neutral\" clears it.", mcp.Schema.parse(NAME_ONLY)?)
         mcp.Tool.new("femme_motion", "Plays one of Femme's motions.", mcp.Schema.parse(NAME_ONLY)?)

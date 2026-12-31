@@ -20,6 +20,21 @@ priv fn extent(rig: live2d.Rig) -> Extent {
     e
 }
 
+/// Smiling eyes that are more shut than open look cut off on this model. Opens them; closed eyes stay closed.
+priv fn open_eyes(mut actor: live2d.Actor) {
+    for (lid, happy) in [("ParamEyeLOpen", "ParamEyeLSmile"), ("ParamEyeROpen", "ParamEyeRSmile")] {
+        let l = actor.rig.param(lid) ?? continue
+        let h = actor.rig.param(happy) ?? continue
+        for i in 0..actor.expressions.len() {
+            let open = actor.expressions[i].value(l) ?? continue
+            let smile = actor.expressions[i].value(h) ?? continue
+            if open <= 0.0 || open >= 0.5 || smile < 0.15 { continue }
+            actor.expressions[i].retouch(l, 0.75)
+            actor.expressions[i].retouch(h, std.f32.min(smile, 0.5))
+        }
+    }
+}
+
 /// A place kept on disk once the person has let go for this long.
 const KEEP_NS: u64 = 1_000_000_000
 
@@ -59,6 +74,7 @@ priv fn shell(s: State, mut sh: ui.app.Shell<ui.app.Main, Msg>) {
 pub fn show(settings: Settings, persona: str, f: Places.Files, jobs: std.sync.Channel<Vec<chat_api.Message>>, parts: std.sync.Channel<Part>) needs { ui.WindowHost, vulkan.Driver, std.sys.Fs, std.sys.Clock, std.sys.Net, std.sys.Unix } fails { live2d_load.Problem } {
     let model = live2d_load.open(settings.femme)?
     let actor = move model.actor
+    open_eyes(mut actor)
     actor.update(0.0)
     let size = extent(actor.rig)
     let pixels: Vec<live2d_gpu.Pixels> = [live2d_gpu.Pixels.new(t.w, t.h, t.pixels, settings.texture) for t in model.textures]

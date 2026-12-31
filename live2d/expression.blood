@@ -30,6 +30,17 @@ pub fn Expression.touches(e: Expression, param: u64) -> bool {
     false
 }
 
+/// What the expression overwrites a parameter with.
+pub fn Expression.value(e: Expression, param: u64) -> Option<f32> {
+    for c in e.changes { if c.param == param && c.mode is .Overwrite { return .Some(c.value) } }
+    .None
+}
+
+/// Changes a value the expression overwrites; does nothing for other parameters.
+pub fn Expression.retouch(mut e: Expression, param: u64, value: f32) {
+    for i in 0..e.changes.len() { if e.changes[i].param == param && e.changes[i].mode is .Overwrite { e.changes[i].value = value } }
+}
+
 priv fn Change.apply(c: Change, weight: f32, mut values: [f32]) {
     let v = values[c.param]
     values[c.param] = match c.mode {
