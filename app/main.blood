@@ -8,6 +8,8 @@ femme motion NAME
 femme view full|close
 femme wait [SECONDS]                     print the next message written to Femme
 femme history [COUNT]
+femme remember TEXT                      add something to what Femme knows about you
+femme forget WORDS                       drop every memory with these words
 femme state                              list faces and motions, and how Femme behaves
 femme mcp                                the same for agents, over MCP on stdin and stdout"#
 
@@ -40,7 +42,7 @@ pub fn main() -> u8 needs { std.sys.Env, std.sys.Fs, std.sys.Stdio } {
     }
 }
 
-priv fn open_window(f: Places.Files, given: str) needs { std.sys.Env, std.sys.Fs, std.sys.Clock, std.sys.Net, std.sys.Unix, std.tasks.Tasks, http.Client, ui.WindowHost, vulkan.Driver } fails { live2d_load.Problem } {
+priv fn open_window(f: Places.Files, given: str) needs { std.sys.Env, std.sys.Fs, std.sys.Clock, std.sys.Net, std.sys.Unix, std.sys.Process, std.tasks.Tasks, http.Client, ui.WindowHost, vulkan.Driver } fails { live2d_load.Problem } {
     let settings = read_settings(f)?
     if given != "" { settings.femme = given.clone() }
     if settings.femme == "" { fail live2d_load.Problem { text: "write the path of Femme.model3.json as \"femme\" in ${f.settings}" } }
@@ -50,10 +52,15 @@ priv fn open_window(f: Places.Files, given: str) needs { std.sys.Env, std.sys.Fs
     defer std.sync.Channel.release(move jobs)
     let parts = std.sync.Channel.unbounded<Part>()
     defer std.sync.Channel.release(move parts)
+    let music = std.sync.Channel.unbounded<bool>()
+    defer std.sync.Channel.release(move music)
     scope {
         let worker = fork { work(server, jobs, parts) }
-        let shown = try show(settings, persona, f, jobs, parts)
+        let band = fork { play_music(music) }
+        let shown = try show(settings, persona, f, jobs, parts, music)
         std.sync.Channel.close(jobs)
+        std.sync.Channel.close(music)
+        std.tasks.Task.cancel(move band)
         std.tasks.Task.cancel(move worker)
         shown?
     }

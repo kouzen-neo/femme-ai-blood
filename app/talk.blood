@@ -45,6 +45,12 @@ pub struct Talk {
     speaking: bool = false
     /// This line has shown its face.
     faced: bool = false
+    /// This line has named her mood itself.
+    felt: bool = false
+    /// She has spoken first since the person last wrote.
+    prompted: bool = false
+    clicks: u32 = 0
+    clicked_at: u64 = 0
     /// The chat server owes a reply.
     asked: bool = false
     /// The current speech comes from the chat server and may still grow.
@@ -75,6 +81,7 @@ pub fn Talk.new(actor: live2d.Actor, persona: str, has_api: bool) -> Talk {
     }
     let tags = faces.clone()
     for m in motions { tags.push(m.clone()) }
+    tags.push("drink")
     Talk { persona: persona.clone(), faces, motions, gestures, tags, has_api }
 }
 
@@ -84,10 +91,12 @@ pub fn Talk.hear(mut t: Talk, mut s: State, text: str, mut d: door.Door, jobs: s
     s.log.push(Line { who: .You, text: text.clone(), raw: text.clone() })
     s.log_end = -1.0
     t.active_at = now
+    t.prompted = false
+    s.heart.talked()
     t.trouble = ""
     while t.waiters.len() > 0 {
         let w = t.waiters.remove(0) ?? break
-        if d.answer(w.from, std.json.encode(Answer { messages: [Said { who: "You", text: text.clone() }] })) {
+        if d.answer(w.from, std.json.encode(Answer { messages: [Said { who: "You", text: text.clone() }], now: situation(mut s) })) {
             t.agent_seen = now
             t.agent_asked = true
             return
@@ -97,12 +106,82 @@ pub fn Talk.hear(mut t: Talk, mut s: State, text: str, mut d: door.Door, jobs: s
         t.unread.push(text.clone())
         return
     }
-    let messages: Vec<chat_api.Message> = [chat_api.Message { role: "system", content: "${t.persona}\n\n${tag_rules(t.faces, t.gestures)}" }]
+    t.ask(mut s, "", jobs)
+}
+
+/// Asks the chat server for her next line. `event` is what happened when it isn't a message.
+priv fn Talk.ask(mut t: Talk, mut s: State, event: str, jobs: std.sync.Channel<Vec<chat_api.Message>>) {
+    let messages: Vec<chat_api.Message> = [chat_api.Message { role: "system", content: "${t.persona}\n\n${tag_rules(t.faces, t.gestures)}\n\n${situation(mut s)}" }]
     let from = if s.log.len() > CONTEXT { s.log.len() - CONTEXT } else { 0 }
     for i in from..s.log.len() {
         messages.push(chat_api.Message { role: match s.log[i].who { .You => "user", .Femme => "assistant" }, content: s.log[i].raw.clone() })
     }
+    if event != "" { messages.push(chat_api.Message { role: "user", content: "($event)" }) }
     t.asked = jobs.try_send(move messages) is .Ok(_)
+}
+
+/// Lets her speak first because of `event`, once until the person writes again.
+pub fn Talk.prompt(mut t: Talk, mut s: State, event: str, mut d: door.Door, jobs: std.sync.Channel<Vec<chat_api.Message>>) needs { std.sys.Net } {
+    if t.prompted || t.asked || t.agent_asked || t.speaking || t.unread.len() > 0 { return }
+    let whole = "$event Say one short thing to Darling first, as it comes to you."
+    if t.waiters.len() > 0 {
+        let w = t.waiters.remove(0) ?? return
+        t.prompted = d.answer(w.from, std.json.encode(Answer { now: "$whole ${situation(mut s)}" }))
+    } else if t.has_api {
+        t.prompted = true
+        t.ask(mut s, whole, jobs)
+    }
+}
+
+/// Seconds since the last word of either.
+pub fn Talk.quiet(t: Talk, now: u64) -> u64 { if t.active_at == 0 { 0 } else { (now - t.active_at) / 1_000_000_000 } }
+
+/// The person touched her.
+pub fn Talk.touched(mut t: Talk, mut s: State, mut actor: live2d.Actor, spot: Spot, now: u64) {
+    t.clicks = if now - t.clicked_at < 2_500_000_000 { t.clicks + 1 } else { 0 }
+    t.clicked_at = now
+    let face = react(mut s.heart, spot, t.clicks) ?? return
+    if s.touches.len() < 20 { s.touches.push(spot) }
+    t.active_at = now
+    t.dozing = false
+    if actor.expression(face) is .Some(i) {
+        actor.wear(.Some(i))
+        t.face_until = now + face_ns(face)
+    }
+}
+
+/// How things stand, for whoever writes her next line.
+priv fn situation(mut s: State) -> str {
+    let out = "It is ${s.clock}. ${s.heart.told()}"
+    let said: Vec<str> = []
+    for spot in [Spot.Head, .Face, .Horn, .Ear, .Tail] {
+        let n: u32 = 0
+        for t in s.touches { if t == spot { n += 1 } }
+        if n > 0 { said.push(if n > 1 { "${told(spot)} $n times" } else { told(spot) }) }
+    }
+    if said.len() > 0 { out.push(" Just now Darling ${std.text.join(said, " and ")}.") }
+    s.touches.clear()
+    out
+}
+
+/// A tag that carries words, such as `mood: angry`. `true` when it was one.
+priv fn Talk.carry(mut t: Talk, mut s: State, tag: str) -> bool {
+    let at = tag.find(":") ?? {
+        if tag != "drink" { return false }
+        s.heart.drink()
+        return true
+    }
+    let words = tag[at + 1..]
+    match tag[..at].trim().lower() {
+        "mood" => if feeling_named(words) is .Some(f) {
+            t.felt = true
+            s.heart.set(f)
+        }
+        "remember" => s.heart.remember(words)
+        "forget" => { let _ = s.heart.forget(words) }
+        _ => return false
+    }
+    true
 }
 
 /// Shows the rest of the current speech at once.
@@ -121,6 +200,7 @@ priv fn Talk.start(mut t: Talk, mut s: State, raw: str, whole: bool, now: u64) {
     t.speech = Speech { raw: raw.clone(), whole }
     t.speaking = true
     t.faced = false
+    t.felt = false
     s.log.push(Line { who: .Femme, text: "" })
 }
 
@@ -223,14 +303,19 @@ priv fn Talk.do_now(mut t: Talk, mut s: State, mut actor: live2d.Actor, order: O
             t.agent_asked = true
             let messages: Vec<Said> = [Said { who: "You", text: m.clone() } for m in t.unread]
             t.unread.clear()
-            Answer { messages }
+            Answer { messages, now: situation(mut s) }
         }
+        .Remember { text } => {
+            s.heart.remember(text)
+            Answer {}
+        }
+        .Forget { text } => if s.heart.forget(text) == 0 { refusal("nothing she remembers has these words") } else { Answer {} }
         .History { count } => {
             let all: Vec<Said> = [Said { who: l.who.clone(), text: plain(l.text, t.tags) } for l in said(s.log)]
             let from = if all.len() > count { all.len() - count } else { 0 }
             Answer { messages: all[from..all.len()].to_vec() }
         }
-        .State => Answer { faces: t.faces.clone(), motions: t.motions.clone(), view: if s.camera.full_body { "full" } else { "close" }, persona: t.persona.clone() }
+        .State => Answer { faces: t.faces.clone(), motions: t.motions.clone(), view: if s.camera.full_body { "full" } else { "close" }, persona: "${t.persona}\n\n${tag_rules(t.faces, t.gestures)}", now: "It is ${s.clock}. ${s.heart.told()}" }
     }
 }
 
@@ -254,13 +339,15 @@ pub fn Talk.go_on(mut t: Talk, mut s: State, mut actor: live2d.Actor, mut d: doo
     let open: f32 = 0.0
     if t.speaking {
         for tag in t.speech.step(dt, t.tags) {
-        // one face for a line, however many tags the writer put in
-        if t.faces.contains(tag) {
-            if t.faced { continue }
-            t.faced = true
+            if t.carry(mut s, tag) { continue }
+            // one face for a line, however many tags the writer put in
+            if t.faces.contains(tag) {
+                if t.faced { continue }
+                t.faced = true
+                if !t.felt && after_face(tag) is .Some((f, by)) { s.heart.nudge(f, by) }
+            }
+            t.react(mut actor, tag, now)
         }
-        t.react(mut actor, tag, now)
-    }
         open = t.speech.mouth
         let last = s.log.len() - 1
         if s.log[last].text.len() != t.speech.shown.len() {

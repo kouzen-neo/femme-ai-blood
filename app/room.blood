@@ -1,0 +1,157 @@
+/// The bar behind Femme, painted small and shown large, so that it lies out of focus.
+namespace femme
+
+const TALL: u64 = 270
+
+priv struct Wall { w: u64, h: u64, rgb: Vec<f32> }
+
+@derive(Copy)
+priv struct Tint { r: f32, g: f32, b: f32 }
+
+/// Light with its middle at `x`, `y`. All lengths are shares of the height.
+priv fn Wall.glow(mut c: Wall, x: f32, y: f32, rx: f32, ry: f32, t: Tint, power: f32) {
+    let h = c.h.to_f32()
+    let (x0, x1) = (edge((x - rx) * h, c.w), edge((x + rx) * h + 1.0, c.w))
+    let (y0, y1) = (edge((y - ry) * h, c.h), edge((y + ry) * h + 1.0, c.h))
+    for py in y0..y1 {
+        let dy = (py.to_f32() / h - y) / ry
+        for px in x0..x1 {
+            let dx = (px.to_f32() / h - x) / rx
+            let far = 1.0 - dx * dx - dy * dy
+            if far <= 0.0 { continue }
+            let f = far * far * power
+            let i = (py * c.w + px) * 3
+            c.rgb[i] += t.r * f
+            c.rgb[i + 1] += t.g * f
+            c.rgb[i + 2] += t.b * f
+        }
+    }
+}
+
+priv fn edge(x: f32, most: u64) -> u64 { std.f32.clamp(x, 0.0, most.to_f32()).to_u64() }
+
+/// A solid block; `solid` is how much of what lies behind it goes.
+priv fn Wall.slab(mut c: Wall, x0: f32, y0: f32, x1: f32, y1: f32, t: Tint, solid: f32) {
+    let h = c.h.to_f32()
+    for py in edge(y0 * h, c.h)..edge(y1 * h, c.h) {
+        for px in edge(x0 * h, c.w)..edge(x1 * h, c.w) {
+            let i = (py * c.w + px) * 3
+            c.rgb[i] += (t.r - c.rgb[i]) * solid
+            c.rgb[i + 1] += (t.g - c.rgb[i + 1]) * solid
+            c.rgb[i + 2] += (t.b - c.rgb[i + 2]) * solid
+        }
+    }
+}
+
+/// A neon tube from one point to another.
+priv fn Wall.tube(mut c: Wall, x0: f32, y0: f32, x1: f32, y1: f32, t: Tint) {
+    let n = (std.f32.max(std.f32.abs(x1 - x0), std.f32.abs(y1 - y0)) * 160.0).to_u64() + 1
+    for k in 0..n + 1 {
+        let f = k.to_f32() / n.to_f32()
+        let (x, y) = (x0 + (x1 - x0) * f, y0 + (y1 - y0) * f)
+        c.glow(x, y, 0.012, 0.012, t, 0.5)
+        c.glow(x, y, 0.09, 0.09, t, 0.012)
+    }
+}
+
+/// What the window shows at an hour of the day.
+priv fn sky(hour: u32) -> Tint {
+    if hour >= 5 && hour < 7 { Tint { r: 0.42, g: 0.24, b: 0.32 } }
+    else if hour >= 7 && hour < 16 { Tint { r: 0.34, g: 0.44, b: 0.55 } }
+    else if hour >= 16 && hour < 19 { Tint { r: 0.60, g: 0.25, b: 0.16 } }
+    else { Tint { r: 0.05, g: 0.06, b: 0.16 } }
+}
+
+/// The bar as RGBA, its width and its height. The chat's side is darker, so that its text stays easy to read.
+pub fn room(p: Places, w: f32, h: f32, hour: u32) -> (Vec<u8>, u64, u64) {
+    let tall = TALL
+    let wide = std.num.max((w / h * tall.to_f32()).to_u64(), 1)
+    let c = Wall { w: wide, h: tall, rgb: Vec.filled(wide * tall * 3, 0.0f32) }
+    let a = w / h
+    let (sw, sh) = (p.stage_w / h, p.stage_h / h)
+    let outside = sky(hour)
+    let night = hour < 5 || hour >= 19
+    for y in 0..tall {
+        let f = 1.0 - std.f32.abs(y.to_f32() / tall.to_f32() - 0.4)
+        for x in 0..wide {
+            let i = (y * wide + x) * 3
+            c.rgb[i] = 0.105 * f
+            c.rgb[i + 1] = 0.052 * f
+            c.rgb[i + 2] = 0.095 * f
+        }
+    }
+    let seed: u32 = 0x9e37_79b9
+    let glass: [Tint; 5] = [
+        Tint { r: 0.50, g: 0.24, b: 0.07 }, Tint { r: 0.46, g: 0.10, b: 0.20 }, Tint { r: 0.08, g: 0.28, b: 0.30 }
+        Tint { r: 0.24, g: 0.12, b: 0.38 }, Tint { r: 0.42, g: 0.34, b: 0.18 }
+    ]
+    for shelf in [0.30f32, 0.48, 0.66] {
+        let y = shelf * sh
+        let x: f32 = 0.01
+        while x < a {
+            let width = 0.022 + roll(mut seed) * 0.022
+            let height = (0.07 + roll(mut seed) * 0.06) * sh
+            if roll(mut seed) < 0.82 {
+                let t = glass[(roll(mut seed) * 4.99).to_u64()]
+                let lit = 0.35 + roll(mut seed) * 0.45
+                let own = Tint { r: t.r * lit, g: t.g * lit, b: t.b * lit }
+                c.slab(x, y - height, x + width, y, own, 0.8)
+                c.slab(x + width * 0.36, y - height * 1.4, x + width * 0.64, y - height, own, 0.7)
+                c.slab(x + width * 0.18, y - height * 0.9, x + width * 0.32, y - height * 0.15, Tint { r: 0.7, g: 0.55, b: 0.5 }, 0.22)
+            }
+            x += width + 0.006 + roll(mut seed) * 0.02
+        }
+        c.slab(0.0, y, a, y + 0.012, Tint { r: 0.16, g: 0.075, b: 0.06 }, 1.0)
+        c.glow(a / 2.0, y - 0.01, a * 0.75, 0.09, Tint { r: 0.55, g: 0.26, b: 0.12 }, 0.16)
+    }
+    // the window
+    let (wx, wy, half) = (sw * 0.13, 0.25 * sh, 0.13 * sh)
+    c.slab(wx - half, wy - half * 1.3, wx + half, wy + half * 1.3, Tint { r: 0.09, g: 0.045, b: 0.05 }, 1.0)
+    c.slab(wx - half * 0.88, wy - half * 1.2, wx + half * 0.88, wy + half * 1.2, outside, 1.0)
+    if night {
+        c.glow(wx + half * 0.3, wy - half * 0.5, half * 0.35, half * 0.35, Tint { r: 0.9, g: 0.75, b: 0.7 }, 0.8)
+    } else {
+        c.glow(wx, wy, half * 3.2, half * 3.6, outside, 0.35)
+    }
+    c.slab(wx - half * 0.05, wy - half * 1.2, wx + half * 0.05, wy + half * 1.2, Tint { r: 0.09, g: 0.045, b: 0.05 }, 1.0)
+    c.slab(wx - half, wy - half * 0.05, wx + half, wy + half * 0.05, Tint { r: 0.09, g: 0.045, b: 0.05 }, 1.0)
+    // a cocktail glass in neon
+    let (nx, ny, n) = (sw * 0.86, 0.17 * sh, 0.075 * sh)
+    let pink = Tint { r: 1.0, g: 0.25, b: 0.45 }
+    c.tube(nx - n, ny - n, nx + n, ny - n, pink)
+    c.tube(nx - n, ny - n, nx, ny, pink)
+    c.tube(nx + n, ny - n, nx, ny, pink)
+    c.tube(nx, ny, nx, ny + n, pink)
+    c.tube(nx - n * 0.6, ny + n, nx + n * 0.6, ny + n, pink)
+    // the counter and the floor before it
+    c.slab(0.0, sh * 0.80, a, sh * 0.835, Tint { r: 0.22, g: 0.10, b: 0.075 }, 1.0)
+    c.slab(0.0, sh * 0.835, a, sh * 0.95, Tint { r: 0.085, g: 0.042, b: 0.05 }, 1.0)
+    c.slab(0.0, sh * 0.95, a, 1.0, Tint { r: 0.055, g: 0.032, b: 0.045 }, 1.0)
+    let lamps = std.num.max((sw / 0.42).to_u64(), 1)
+    for k in 0..lamps {
+        let x = sw * (k.to_f32() + 0.5) / lamps.to_f32()
+        c.slab(x - 0.002, 0.0, x + 0.002, 0.055 * sh, Tint { r: 0.02, g: 0.015, b: 0.02 }, 1.0)
+        c.glow(x, 0.07 * sh, 0.03 * sh, 0.022 * sh, Tint { r: 1.0, g: 0.78, b: 0.5 }, 1.0)
+        c.glow(x, 0.10 * sh, 0.34 * sh, 0.42 * sh, Tint { r: 0.60, g: 0.30, b: 0.14 }, 0.32)
+        c.glow(x, 0.81 * sh, 0.20 * sh, 0.03 * sh, Tint { r: 0.60, g: 0.30, b: 0.16 }, 0.45)
+    }
+    let out: Vec<u8> = []
+    out.reserve(wide * tall * 4)
+    for y in 0..tall {
+        let fy = (y.to_f32() + 0.5) / tall.to_f32()
+        for x in 0..wide {
+            let fx = (x.to_f32() + 0.5) / tall.to_f32()
+            let past = if p.beside { fx - sw } else { fy - sh }
+            let dark = std.f32.clamp(past / 0.10 + 0.6, 0.0, 1.0) * 0.86
+            let i = (y * wide + x) * 3
+            for (k, back) in [(0u64, 16u32), (1, 8), (2, 0)] {
+                let base = (BACK >> back & 255).to_f32() / 255.0
+                let v = std.f32.min(c.rgb[i + k], 1.0) * 0.9 + 0.02
+                // a little noise, or the dark slopes show steps
+                out.push(std.f32.clamp((v + (base - v) * dark) * 255.0 + roll(mut seed), 0.0, 255.0).to_u8())
+            }
+            out.push(255)
+        }
+    }
+    (move out, wide, tall)
+}

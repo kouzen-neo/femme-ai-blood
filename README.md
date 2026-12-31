@@ -25,6 +25,14 @@ Start `femme` once; it writes `~/.config/femme/settings.json`. Fill in:
 
 Drag Femme to move her, turn the wheel over her to zoom, and double-click her to put her back. She keeps her place when the window changes size and when it opens again.
 
+She also keeps, in `~/.local/share/femme/heart.json`:
+
+- a mood that lasts for some minutes and shows in her brows, mouth, ears and tail,
+- how drunk she is; half an hour sobers her up,
+- how close you are and up to 40 short facts about you. `femme forget WORDS` drops facts.
+
+Click her head, cheek, ear, horn or tail; what she does depends on her mood, and she knows about it in her next answer. She looks at the pointer and at what you type. She may speak first when you come back or stay silent for 8 minutes; `"speaks_first": false` in the settings stops that. `"bar": false` takes away the bar behind her. The music is made by the program and needs `pacat`, `pw-cat` or `aplay`.
+
 ## Steer her from outside
 
 ```sh
@@ -32,6 +40,7 @@ femme say "Halo, Darling" --expr SoftSmile --motion Hello
 femme expr Smirk
 femme view full
 femme wait 60        # prints the next message written to her
+femme remember "likes gin"
 femme state          # names of faces and motions, and how she behaves
 ```
 

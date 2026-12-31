@@ -13,6 +13,9 @@ fn ink(rgb: u32) -> ui.Color { ui.Color.from_rgb(rgb, 1.0) }
 /// Zoom for each point of the wheel; a notch is 120.
 const WHEEL: f32 = 0.0015
 
+/// A press that moves less than this is a click.
+const CLICK: f32 = 4.0
+
 pub const BODY_SIZE: f32 = 15.0
 
 pub fn body_font() -> ui.Font { ui.Font.sized(BODY_SIZE, ui.FACE_REGULAR) }
@@ -20,13 +23,25 @@ pub fn body_font() -> ui.Font { ui.Font.sized(BODY_SIZE, ui.FACE_REGULAR) }
 pub fn draw(s: State, mut v: ui.View<Msg>) {
     let p = places(s.w, s.h)
     let root = v.style(ui.Style { bg: .Some(ink(BACK)) })
+    v.stack("window", ui.Box { w: .Fill, h: .Fill, style: root }) { mut v =>
+        if !s.room.is_none() { v.image("room", ui.Size { w: s.w, h: s.h }, s.room) }
+        content(s, p, mut v)
+    }
+    v.on_input_masked(ui.InputMask.of(.Move).with(.Leave)) { move e => match e.kind {
+        .Move => .Send(Msg.Pointer { x: e.x, y: e.y })
+        .Leave => .Send(Msg.Away)
+        _ => .Pass
+    } }
+}
+
+priv fn content(s: State, p: Places, mut v: ui.View<Msg>) {
     if p.beside {
-        v.row("root", ui.Box { w: .Fill, h: .Fill, style: root }) { mut v =>
+        v.row("root", ui.Box { w: .Fill, h: .Fill }) { mut v =>
             stage(s, p, mut v)
             chat(s, p, mut v)
         }
     } else {
-        v.col("root", ui.Box { w: .Fill, h: .Fill, style: root }) { mut v =>
+        v.col("root", ui.Box { w: .Fill, h: .Fill }) { mut v =>
             stage(s, p, mut v)
             chat(s, p, mut v)
         }
@@ -38,20 +53,22 @@ priv fn stage(s: State, p: Places, mut v: ui.View<Msg>) {
         v.on_drag { ev => match ev.kind {
             .Start => .None
             .Move => .Some(Msg.Held { dx: ev.dx, dy: ev.dy })
-            .End | .Cancel => .Some(Msg.LetGo)
+            .End => .Some(if std.f32.abs(ev.dx) + std.f32.abs(ev.dy) < CLICK { Msg.Touch { x: ev.x - ev.rect.x, y: ev.y - ev.rect.y } } else { Msg.LetGo })
+            .Cancel => .Some(Msg.LetGo)
         } }
         if !s.picture.is_none() { v.image("femme", ui.Size { w: p.stage_w, h: p.stage_h }, s.picture) }
-        v.row("tools", ui.Box { w: .Fill, h: .Hug, pad: ui.Insets.all(PAD) }) { mut v =>
+        v.row("tools", ui.Box { w: .Fill, h: .Hug, pad: ui.Insets.all(PAD), gap: 10.0, align: .Center }) { mut v =>
             let quiet = v.style(ui.Style {
                 font: ui.Font.sized(13.0, ui.FACE_REGULAR), color: .Some(ink(MUTED)), hover_color: .Some(ink(TEXT))
                 pad: ui.Insets.xy(10.0, 6.0), radius: 6.0, border: .Some(ink(EDGE)), border_w: 1.0
             })
             v.button_styled("view", if s.camera.full_body { "Close up" } else { "Full body" }, quiet, .View)
+            v.button_styled("music", if s.music { "Music on" } else { "Music off" }, quiet, .Music)
         }
     }
     v.on_input_masked(ui.InputMask.of(.Wheel).with(.Down)) { move e => match e.kind {
         .Wheel { dy, .. } => .Send(Msg.Zoom { times: std.f32.exp(-dy * WHEEL), x: e.x, y: e.y })
-        .Down { button: .Left, clicks: 2 } => .Send(Msg.Recenter)
+        .Down { button: .Left, clicks: 2 } => .Send(Msg.Twice { x: e.x, y: e.y })
         _ => .Pass
     } }
 }
@@ -61,9 +78,10 @@ priv fn chat(s: State, p: Places, mut v: ui.View<Msg>) {
         v.scroll("log", ui.Box { w: .Fill, h: .Fill, gap: 16.0 }) { mut v =>
             for i in 0..s.log.len() { bubble(s.log[i], i, mut v) }
         }
-        if s.status != "" {
+        let status = if s.status != "" { s.status.clone() } else { s.heart.label() }
+        if status != "" {
             let small = v.style(ui.Style { font: ui.Font.sized(13.0, ui.FACE_REGULAR), color: .Some(ink(MUTED)) })
-            v.text("status", s.status, small)
+            v.text("status", status, small)
         }
         v.row("entry", ui.Box { w: .Fill, h: .Hug, gap: 10.0, align: .Center }) { mut v =>
             let box = v.style(ui.Style { bg: .Some(ink(FIELD)), radius: 8.0, pad: ui.Insets.xy(12.0, 10.0), font: body_font() })

@@ -22,8 +22,12 @@ pub enum Msg {
     Held { dx: f32, dy: f32 }
     LetGo
     Zoom { times: f32, x: f32, y: f32 }
-    /// Back to where she stands by herself.
-    Recenter
+    /// Clicked without dragging, or twice in a row; in points of the stage.
+    Touch { x: f32, y: f32 }
+    Twice { x: f32, y: f32 }
+    Pointer { x: f32, y: f32 }
+    Away
+    Music
     Tick
 }
 
@@ -32,6 +36,8 @@ pub enum Msg {
 pub enum Gesture {
     Drag { dx: f32, dy: f32 }
     Zoom { times: f32, x: f32, y: f32 }
+    Touch { x: f32, y: f32 }
+    Twice { x: f32, y: f32 }
 }
 
 pub struct State {
@@ -44,6 +50,17 @@ pub struct State {
     /// How far the running drag has gone.
     held_x: f32 = 0.0
     held_y: f32 = 0.0
+    /// The pointer in the window, in points.
+    pointer: Option<(f32, f32)> = .None
+    /// The draft changed since the last frame.
+    typed: bool = false
+    heart: Heart = Heart {}
+    /// How Darling touched her since her last line was asked for.
+    touches: Vec<Spot> = []
+    /// Day and time, in words.
+    clock: str = ""
+    music: bool = false
+    room: ui.ImageId = ui.ImageId.none()
     status: str = ""
     picture: ui.ImageId = ui.ImageId.none()
     /// The window, in points.
@@ -76,7 +93,10 @@ priv fn entry() -> ui.Id { ui.Id.root().child("root").child("chat").child("entry
 
 pub fn on(mut s: State, move msg: Msg, mut cmds: ui.Cmds<Msg>) {
     match move msg {
-        .Typed { text } => s.draft = move text
+        .Typed { text } => {
+            s.draft = move text
+            s.typed = true
+        }
         .Send => {
             let text = s.draft.trim().clone()
             if text != "" {
@@ -100,7 +120,19 @@ pub fn on(mut s: State, move msg: Msg, mut cmds: ui.Cmds<Msg>) {
             cmds.focus(entry())
         }
         .Zoom { times, x, y } => s.gestures.push(.Zoom { times, x, y })
-        .Recenter => s.camera = Camera { full_body: s.camera.full_body }
+        .Touch { x, y } => {
+            s.gestures.push(.Touch { x, y })
+            s.held_x = 0.0
+            s.held_y = 0.0
+            cmds.focus(entry())
+        }
+        .Twice { x, y } => s.gestures.push(.Twice { x, y })
+        .Pointer { x, y } => s.pointer = .Some((x, y))
+        .Away => s.pointer = .None
+        .Music => {
+            s.music = !s.music
+            cmds.focus(entry())
+        }
         .Tick => {}
     }
 }

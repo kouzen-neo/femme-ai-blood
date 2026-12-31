@@ -1,0 +1,88 @@
+/// Where a click lands on Femme and what she makes of it.
+namespace femme
+
+@derive(Copy, Eq)
+pub enum Spot { Horn, Ear, Head, Face, Tail, Body }
+
+priv fn has(mesh: str, parts: Vec<str>) -> bool {
+    for p in parts { if mesh.contains(p) { return true } }
+    false
+}
+
+/// The part of her a mesh belongs to; what lies on top wins.
+priv fn spot_of(mesh: str) -> Option<Spot> {
+    if has(mesh, ["Horn"]) { return .Some(.Horn) }
+    if has(mesh, ["EarLeft", "EarRight"]) { return .Some(.Ear) }
+    if has(mesh, ["ArtMeshFace", "Nose"]) { return .Some(.Face) }
+    if has(mesh, ["Bangs", "Bob", "TurnPart", "Root"]) { return .Some(.Head) }
+    if has(mesh, ["Tail"]) { return .Some(.Tail) }
+    if has(mesh, ["Blouse", "Skirt", "Apron", "Sleeve", "Leg", "Collar", "Bow", "Bell", "Belt", "Mane", "Curl", "Cloud", "Neck", "Wisp"]) { return .Some(.Body) }
+    .None
+}
+
+/// What of her is at a point in model units.
+pub fn spot_at(rig: live2d.Rig, x: f32, y: f32) -> Option<Spot> {
+    let found: Option<Spot> = .None
+    for m in rig.meshes_at(x, y) {
+        let s = spot_of(rig.moc.mesh_id[m]) ?? continue
+        if found is .Some(f) && rank(f) <= rank(s) { continue }
+        found = .Some(s)
+    }
+    found
+}
+
+/// The fringe lies over the face, so the face only counts below it.
+priv fn rank(s: Spot) -> u32 {
+    match s { .Horn => 0, .Ear => 1, .Head => 2, .Face => 3, .Tail => 4, .Body => 5 }
+}
+
+/// Her face for a touch; `again` counts the touches just before. Also moves her mood.
+pub fn react(mut h: Heart, spot: Spot, again: u32) -> Option<str> {
+    if spot is .Body { return .None }
+    let cross = h.feeling is .Angry && h.strength > 0.3
+    if again >= 4 && !(spot is .Head) {
+        h.nudge(.Angry, 0.5)
+        return .Some("Glare")
+    }
+    match spot {
+        .Head => {
+            h.nudge(.Happy, 0.12)
+            .Some(if cross { "Doubt" } else if h.feeling is .Sad { "Teary" } else { "Joy" })
+        }
+        _ if cross => {
+            h.nudge(.Angry, 0.2)
+            .Some("Glare")
+        }
+        .Face => {
+            h.nudge(.Shy, 0.4)
+            .Some(if again == 0 { "Bashful" } else { "Flustered" })
+        }
+        .Ear => {
+            h.nudge(.Shy, 0.4)
+            .Some("Flustered")
+        }
+        .Horn => .Some("Doubt")
+        .Tail => .Some("Shock")
+        .Body => .None
+    }
+}
+
+pub fn told(spot: Spot) -> str {
+    match spot {
+        .Horn => "touched your horn"
+        .Ear => "touched your ear"
+        .Head => "patted your head"
+        .Face => "poked your cheek"
+        .Tail => "touched your tail"
+        .Body => ""
+    }
+}
+
+test "poking too often makes her cross" {
+    let h = Heart {}
+    assert react(mut h, .Face, 0) == .Some("Bashful")
+    assert react(mut h, .Face, 4) == .Some("Glare")
+    assert h.feeling is .Angry
+    assert react(mut h, .Head, 0) == .Some("Doubt")
+    assert react(mut h, .Body, 0) == .None
+}

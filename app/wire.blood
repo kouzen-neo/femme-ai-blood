@@ -10,6 +10,8 @@ pub enum Order {
     /// The next message the person wrote, waiting up to `seconds` for one.
     Wait { seconds: u64 = 30 }
     History { count: u64 = 20 }
+    Remember { text: str }
+    Forget { text: str }
     State
 }
 
@@ -23,6 +25,8 @@ pub struct Answer {
     @std.Json(omit_empty: true) motions: Vec<str> = []
     @std.Json(omit_empty: true) view: str = ""
     @std.Json(omit_empty: true) persona: str = ""
+    /// How things stand: her mood, what happened, and what she may do about it.
+    @std.Json(omit_empty: true) now: str = ""
 }
 
 pub fn refusal(text: str) -> Answer { Answer { ok: false, error: text.clone() } }

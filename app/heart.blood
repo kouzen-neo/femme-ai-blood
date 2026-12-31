@@ -1,0 +1,242 @@
+/// What lasts in Femme: her mood, how drunk she is, how close the two are and what she remembers.
+namespace femme
+
+@derive(Copy, Eq, std.Json)
+pub enum Feeling { Calm, Happy, Angry, Sad, Shy, Jealous }
+
+@derive(std.Json)
+pub struct Heart {
+    feeling: Feeling = .Calm
+    /// How strong the feeling is, 0 to 1. It fades by itself.
+    strength: f32 = 0.0
+    drunk: f32 = 0.0
+    closeness: f32 = 0.0
+    notes: Vec<str> = []
+    /// When the person was last here, in seconds since 1970; 0 is never.
+    seen: i64 = 0
+}
+
+/// Everything the program keeps for the next start, besides the chat and the view.
+@derive(std.Json)
+pub struct Kept { heart: Heart = Heart {}, music: bool = false }
+
+/// Seconds until a full glass too many is slept off.
+const SOBER: f32 = 1800.0
+const GLASS: f32 = 0.18
+/// How many notes are kept, and how long one may be.
+const NOTES: u64 = 40
+const NOTE_LENGTH: u64 = 200
+
+/// Seconds a feeling at full strength lasts.
+priv fn lasting(f: Feeling) -> f32 {
+    match f {
+        .Angry | .Happy | .Calm => 300.0
+        .Jealous => 360.0
+        .Sad => 480.0
+        .Shy => 120.0
+    }
+}
+
+priv fn heavy(f: Feeling) -> bool { f is .Angry || f is .Sad || f is .Jealous }
+
+pub fn feeling_named(name: str) -> Option<Feeling> {
+    match name.trim().lower() {
+        "calm" | "neutral" => .Some(.Calm)
+        "happy" => .Some(.Happy)
+        "angry" => .Some(.Angry)
+        "sad" => .Some(.Sad)
+        "shy" => .Some(.Shy)
+        "jealous" => .Some(.Jealous)
+        _ => .None
+    }
+}
+
+pub fn Heart.pass(mut h: Heart, seconds: f32) {
+    h.strength = std.f32.clamp(h.strength - seconds / lasting(h.feeling), 0.0, 1.0)
+    if h.strength <= 0.0 { h.feeling = .Calm }
+    h.drunk = std.f32.clamp(h.drunk - seconds / SOBER, 0.0, 1.0)
+}
+
+/// Something small that touches her. A light feeling only wears a heavy one down.
+pub fn Heart.nudge(mut h: Heart, f: Feeling, by: f32) {
+    if f == h.feeling {
+        h.strength = std.f32.min(h.strength + by * 0.5, 1.0)
+        return
+    }
+    if heavy(h.feeling) && !heavy(f) && h.strength > by {
+        h.strength -= by
+        return
+    }
+    h.feeling = f
+    h.strength = std.f32.clamp(by, 0.0, 1.0)
+}
+
+/// The mood the writer of her lines names. Calming down goes in steps.
+pub fn Heart.set(mut h: Heart, f: Feeling) {
+    if f is .Calm {
+        h.strength -= 0.5
+        h.pass(0.0)
+        return
+    }
+    h.feeling = f
+    h.strength = 0.9
+}
+
+pub fn Heart.drink(mut h: Heart) { h.drunk = std.f32.min(h.drunk + GLASS, 1.0) }
+
+/// Each exchange brings them closer, less and less so.
+pub fn Heart.talked(mut h: Heart) { h.closeness += (1.0 - h.closeness) * 0.01 }
+
+pub fn Heart.remember(mut h: Heart, note: str) {
+    let text = note.trim()
+    if text == "" || text.len() > NOTE_LENGTH { return }
+    for n in h.notes { if n.lower() == text.lower() { return } }
+    h.notes.push(text.clone())
+    while h.notes.len() > NOTES { h.notes.remove(0) ?? break }
+}
+
+/// Drops every note with these words. Returns how many went.
+pub fn Heart.forget(mut h: Heart, words: str) -> u64 {
+    let w = words.trim().lower()
+    if w == "" { return 0 }
+    let before = h.notes.len()
+    h.notes.retain { n => !n.lower().contains(w) }
+    before - h.notes.len()
+}
+
+/// The mood a face leaves behind.
+pub fn after_face(face: str) -> Option<(Feeling, f32)> {
+    match face {
+        "Joy" | "Laugh" | "Chuckle" | "Grin" => .Some((Feeling.Happy, 0.45))
+        "SoftSmile" => .Some((Feeling.Happy, 0.3))
+        "Glare" => .Some((Feeling.Angry, 0.7))
+        "Teary" => .Some((Feeling.Sad, 0.7))
+        "Uneasy" | "Sigh" => .Some((Feeling.Sad, 0.35))
+        "Bashful" | "Flustered" => .Some((Feeling.Shy, 0.7))
+        _ => .None
+    }
+}
+
+priv fn drunk_word(d: f32) -> str {
+    if d < 0.15 { "sober" } else if d < 0.45 { "tipsy" } else if d < 0.8 { "drunk" } else { "wasted" }
+}
+
+pub fn feeling_word(f: Feeling) -> str {
+    match f { .Calm => "calm", .Happy => "happy", .Angry => "angry", .Sad => "sad", .Shy => "shy", .Jealous => "jealous" }
+}
+
+/// Her state for the corner of the window; empty when there is nothing to tell.
+pub fn Heart.label(h: Heart) -> str {
+    let out: Vec<str> = []
+    if h.strength > 0.1 && !(h.feeling is .Calm) { out.push(feeling_word(h.feeling)) }
+    if h.drunk >= 0.15 { out.push(drunk_word(h.drunk)) }
+    let text = std.text.join(out, ", ")
+    if text == "" { "" } else { "${text[0..1].upper()}${text[1..]}" }
+}
+
+/// Her state in words, for whoever writes her lines.
+pub fn Heart.told(h: Heart) -> str {
+    let mood = if h.strength <= 0.1 || h.feeling is .Calm { "calm" } else if h.strength < 0.45 { "a little ${feeling_word(h.feeling)}" } else { feeling_word(h.feeling) }
+    let bond = if h.closeness < 0.1 { "a new guest" } else if h.closeness < 0.4 { "a regular" } else if h.closeness < 0.75 { "a close friend" } else { "your favourite, who knows you better than anyone" }
+    let out = "You are $mood and ${drunk_word(h.drunk)}. Darling is $bond."
+    if h.notes.len() > 0 { out.push(" You remember about Darling: ${std.text.join(h.notes, "; ")}.") }
+    out
+}
+
+priv fn brows(mut to: Vec<(str, f32)>, lift: f32, slope: f32) {
+    for name in ["ParamBrowLY", "ParamBrowRY"] { to.push((name.clone(), lift)) }
+    for name in ["ParamBrowLAngle", "ParamBrowRAngle"] { to.push((name.clone(), slope)) }
+}
+
+priv fn lids(mut to: Vec<(str, f32)>, by: f32) {
+    for name in ["ParamEyeLOpen", "ParamEyeROpen"] { to.push((name.clone(), by)) }
+}
+
+/// How the mood shows in her body: parameters and shares of their range, laid over the idle motion. `t` is in seconds.
+pub fn Heart.pose(h: Heart, t: f32) -> Vec<(str, f32)> {
+    let out: Vec<(str, f32)> = []
+    let s = h.strength * (2.0 - h.strength)
+    let wag: f32 = 0.0
+    match h.feeling {
+        .Calm => ()
+        .Happy => {
+            brows(mut out, 0.2 * s, 0.1 * s)
+            out.push(("ParamMouthForm", 0.35 * s))
+            out.push(("ParamEars", 0.3 * s))
+            out.push(("ParamCheek", 0.2 * s))
+            wag = std.f32.sin(t * 5.0) * 0.5 * s
+        }
+        .Angry => {
+            brows(mut out, -0.7 * s, -0.75 * s)
+            out.push(("ParamMouthForm", -0.95 * s))
+            out.push(("ParamEars", -0.45 * s))
+            out.push(("ParamAngleX", 0.18 * s))
+            out.push(("ParamMood", -0.35 * s))
+            lids(mut out, -0.3 * s)
+            // short, sharp sweeps
+            wag = std.f32.sin(t * 2.2) * std.f32.abs(std.f32.sin(t * 2.2)) * 0.6 * s
+        }
+        .Jealous => {
+            brows(mut out, -0.5 * s, -0.45 * s)
+            out.push(("ParamMouthForm", -0.7 * s))
+            out.push(("ParamEars", -0.25 * s))
+            lids(mut out, -0.25 * s)
+            out.push(("ParamCheek", 0.3 * s))
+            wag = std.f32.sin(t * 1.6) * 0.4 * s
+        }
+        .Sad => {
+            brows(mut out, -0.1 * s, 0.6 * s)
+            out.push(("ParamMouthForm", -0.7 * s))
+            out.push(("ParamEars", -0.6 * s))
+            out.push(("ParamAngleY", -0.3 * s))
+            lids(mut out, -0.2 * s)
+        }
+        .Shy => {
+            brows(mut out, 0.1 * s, 0.35 * s)
+            out.push(("ParamCheek", 0.6 * s))
+            out.push(("ParamEars", -0.3 * s))
+            out.push(("ParamAngleY", -0.15 * s))
+        }
+    }
+    if wag != 0.0 { out.push(("ParamTail", wag)) }
+    if h.drunk > 0.0 {
+        let d = h.drunk
+        out.push(("ParamCheek", 0.7 * d))
+        lids(mut out, -0.2 * d)
+        // two slow waves that never quite meet
+        out.push(("ParamBodyAngleZ", (std.f32.sin(t * 0.9) + 0.4 * std.f32.sin(t * 1.7)) * 0.6 * d))
+        out.push(("ParamAngleZ", (std.f32.sin(t * 0.9 - 0.7) + 0.3 * std.f32.sin(t * 2.3)) * 0.6 * d))
+        if d >= 0.8 { out.push(("ParamIrisInk", 1.0)) }
+    }
+    out
+}
+
+test "anger fades by itself, and kindness wears it down" {
+    let h = Heart {}
+    h.set(.Angry)
+    h.nudge(.Happy, 0.3)
+    assert h.feeling is .Angry && h.strength > 0.5 && h.strength < 0.7
+    h.pass(60.0)
+    assert h.feeling is .Angry
+    h.set(.Calm)
+    assert h.feeling is .Calm
+    h.set(.Angry)
+    h.pass(300.0)
+    assert h.feeling is .Calm && h.strength == 0.0
+}
+
+test "drinks add up and wear off" {
+    let h = Heart {}
+    for _ in 0..9u32 { h.drink() }
+    assert h.drunk == 1.0 && h.label() == "Wasted"
+    h.pass(1800.0)
+    assert h.drunk == 0.0 && h.label() == ""
+}
+
+test "notes are kept once and can go again" {
+    let h = Heart {}
+    h.remember("likes gin")
+    h.remember(" Likes gin ")
+    assert h.notes.len() == 1
+    assert h.forget("GIN") == 1 && h.notes.len() == 0
+}

@@ -70,8 +70,59 @@ priv fn shell(s: State, mut sh: ui.app.Shell<ui.app.Main, Msg>) {
     sh.every("tick", std.time.Duration { ns: s.frame_ns().to_i64() }, .Tick)
 }
 
+/// Seconds away before she says something on return, and before a start counts as coming back.
+const BACK_AFTER: u64 = 1200
+const HELLO_AFTER: i64 = 3600
+/// Seconds without a word before she breaks the silence.
+const SILENCE: u64 = 480
+const KEPT_EVERY_NS: u64 = 30_000_000_000
+
+priv fn wall() -> i64 needs { std.sys.Clock } { std.time.wall_ns() / 1_000_000_000 }
+
+priv fn local(at: i64) -> std.time.DateTime needs { std.sys.Clock } {
+    let t = std.time.Timestamp { ns: at * 1_000_000_000 }
+    std.time.local(t) catch { _ => std.time.utc(t) }
+}
+
+priv fn hour_now(at: i64) -> u32 needs { std.sys.Clock } { local(at).time.hour.to_u32() }
+
+priv fn clock_text(at: i64) -> str needs { std.sys.Clock } {
+    let t = local(at)
+    let hour = t.time.hour.to_u32()
+    let part = if hour < 5 || hour >= 22 { "night" } else if hour < 11 { "morning" } else if hour < 17 { "afternoon" } else { "evening" }
+    "${std.time.weekday_long(std.time.weekday(t.date))} $part, ${std.time.format_civil(t, "%H:%M")}"
+}
+
+pub fn span_text(seconds: u64) -> str {
+    let (n, unit) = if seconds < 5400 { (seconds / 60, "minute") } else if seconds < 129_600 { ((seconds + 1800) / 3600, "hour") } else { ((seconds + 43_200) / 86_400, "day") }
+    if n == 1 { "1 $unit" } else { "$n ${unit}s" }
+}
+
+priv fn keep(mut s: State, f: Places.Files) needs { std.sys.Fs, std.sys.Clock } {
+    s.heart.seen = wall()
+    let _ = write_kept(f, Kept { heart: s.heart.clone(), music: s.music })
+}
+
+/// Where the middle of her face starts in `vertices`.
+priv fn nose_of(rig: live2d.Rig) -> u64 {
+    for i in 0..rig.moc.mesh_id.len() { if rig.moc.mesh_id[i] == "ArtMeshNose" { return rig.vertex_start[i].to_u64() * 2 } }
+    0
+}
+
+/// The painter mixes colors with their opacity; the window wants them apart.
+priv fn straighten(mut rgba: [u8]) {
+    let i: u64 = 0
+    while i + 3 < rgba.len() {
+        let a = rgba[i + 3].to_u32()
+        if a != 0 && a != 255 {
+            for k in 0..3u64 { rgba[i + k] = std.num.min(rgba[i + k].to_u32() * 255 / a, 255).to_u8() }
+        }
+        i += 4
+    }
+}
+
 /// Shows the window until it closes. `jobs` go to the chat server, `parts` come back.
-pub fn show(settings: Settings, persona: str, f: Places.Files, jobs: std.sync.Channel<Vec<chat_api.Message>>, parts: std.sync.Channel<Part>) needs { ui.WindowHost, vulkan.Driver, std.sys.Fs, std.sys.Clock, std.sys.Net, std.sys.Unix } fails { live2d_load.Problem } {
+pub fn show(settings: Settings, persona: str, f: Places.Files, jobs: std.sync.Channel<Vec<chat_api.Message>>, parts: std.sync.Channel<Part>, music: std.sync.Channel<bool>) needs { ui.WindowHost, vulkan.Driver, std.sys.Fs, std.sys.Clock, std.sys.Net, std.sys.Unix } fails { live2d_load.Problem } {
     let model = live2d_load.open(settings.femme)?
     let actor = move model.actor
     open_eyes(mut actor)
@@ -84,6 +135,13 @@ pub fn show(settings: Settings, persona: str, f: Places.Files, jobs: std.sync.Ch
     defer d.close()
     let talk = Talk.new(actor, persona, settings.has_api())
     let s = State { fps: settings.fps, camera: read_camera(f) }
+    let saved = read_kept(f)?
+    s.music = saved.music
+    s.heart = move saved.heart
+    let started = wall()
+    let away = if s.heart.seen > 0 { std.num.max(started - s.heart.seen, 0) } else { 0 }
+    s.heart.pass(std.num.min(away, 1_000_000).to_f32())
+    s.clock = clock_text(started)
     for l in read_history(f)? { s.log.push(Line { who: if l.who == "Femme" { .Femme } else { .You }, text: plain(l.text, talk.tags), raw: l.text.clone() }) }
     let r = ui.app.Runner.open<ui.app.Main, Msg>()
     defer r.close()
@@ -93,6 +151,15 @@ pub fn show(settings: Settings, persona: str, f: Places.Files, jobs: std.sync.Ch
     let kept = s.camera
     let moved_at: u64 = 0
     let last = std.sys.Clock.now()
+    let born = last
+    let gaze = Gaze {}
+    let playing = false
+    let nose = nose_of(actor.rig)
+    let (room_w, room_h, room_hour): (f32, f32, u32) = (0.0, 0.0, 99)
+    let (seen_w, seen_h): (f32, f32) = (0.0, 0.0)
+    let left_at: u64 = 0
+    let greeted = false
+    let kept_at = last
     while r.next(mut s, shell, { _w, s, mut v => draw(s, mut v) }, { mut s, move m, mut c => on(mut s, move m, mut c) }) {
         let info = r.window(ui.app.Main {}) ?? continue
         s.w = info.w
@@ -109,10 +176,46 @@ pub fn show(settings: Settings, persona: str, f: Places.Files, jobs: std.sync.Ch
         let dt = std.f32.min((now - last).to_f32() / 1.0e9, 0.1)
         last = now
         while parts.try_recv() is .Ok(part) { talk.take(mut s, part, now) }
+        let notes = s.heart.notes.len()
         for heard in d.poll() { talk.obey(mut s, mut actor, heard, mut d, now) }
-        if talk.go_on(mut s, mut actor, mut d, dt, now) { let _ = write_history(f, said(s.log)) }
-        actor.update(dt)
+        let line_done = talk.go_on(mut s, mut actor, mut d, dt, now)
+        if line_done { let _ = write_history(f, said(s.log)) }
+        if line_done || s.heart.notes.len() != notes { keep(mut s, f) }
         let p = places(s.w, s.h)
+        s.heart.pass(dt)
+        let age = (now - born).to_f32() / 1.0e9
+        actor.pose(s.heart.pose(age))
+        let v = shown.view(near, size, p.stage_w, p.stage_h)
+        let (hx, hy) = (v.x + actor.rig.vertices[nose] * v.scale, v.y - actor.rig.vertices[nose + 1] * v.scale)
+        let (lx, ly) = gaze.step(mut s, hx, hy, talk.speaking, now)
+        actor.look_x = lx
+        actor.look_y = ly
+        actor.update(dt)
+        if s.music != playing {
+            playing = s.music
+            let _ = music.try_send(playing)
+        }
+        if s.focused && left_at > 0 {
+            let gone = (now - left_at) / 1_000_000_000
+            left_at = 0
+            if settings.speaks_first && gone > BACK_AFTER { talk.prompt(mut s, "Darling is back after ${span_text(gone)} away.", mut d, jobs) }
+        } else if !s.focused && left_at == 0 {
+            left_at = now
+        }
+        if settings.speaks_first && s.focused {
+            // an agent needs a moment to connect
+            if !greeted && age > 3.0 && (talk.has_api || talk.waiters.len() > 0 || age > 120.0) {
+                greeted = true
+                if away > HELLO_AFTER { talk.prompt(mut s, "Darling opens the door of your bar again after ${span_text(away.to_u64())}.", mut d, jobs) }
+                else if s.heart.seen == 0 && s.log.len() == 0 { talk.prompt(mut s, "Darling comes into your bar for the first time.", mut d, jobs) }
+            }
+            if talk.quiet(now) > SILENCE { talk.prompt(mut s, "Darling has been sitting here without a word for ${span_text(talk.quiet(now))}.", mut d, jobs) }
+        }
+        if now - kept_at > KEPT_EVERY_NS {
+            kept_at = now
+            s.clock = clock_text(wall())
+            keep(mut s, f)
+        }
         let before = s.camera
         for g in s.gestures {
             match g {
@@ -120,6 +223,13 @@ pub fn show(settings: Settings, persona: str, f: Places.Files, jobs: std.sync.Ch
                     s.camera.drag(dx, dy, size, p.stage_w, p.stage_h)
                     // the hand leads, nothing lags behind it
                     shown.drag(dx, dy, size, p.stage_w, p.stage_h)
+                }
+                .Touch { x, y } | .Twice { x, y } => {
+                    let v = shown.view(near, size, p.stage_w, p.stage_h)
+                    match spot_at(actor.rig, (x - v.x) / v.scale, (v.y - y) / v.scale) {
+                        .Some(spot) => if g is .Touch { .. } { talk.touched(mut s, mut actor, spot, now) }
+                        .None => if g is .Twice { .. } { s.camera = Camera { full_body: s.camera.full_body } }
+                    }
                 }
                 .Zoom { times, x, y } => s.camera.zoom(times, x, y, size, p.stage_w, p.stage_h)
             }
@@ -139,12 +249,27 @@ pub fn show(settings: Settings, persona: str, f: Places.Files, jobs: std.sync.Ch
         let bytes = w.to_u64() * h.to_u64() * 4
         if picture.len() != bytes { picture = Vec.filled(bytes, 0u8) }
         let back: [f32; 4] = [(BACK >> 16).to_f32() / 255.0, (BACK >> 8 & 255).to_f32() / 255.0, (BACK & 255).to_f32() / 255.0, 1.0]
-        painter.paint(actor.rig, w, h, seen.view(near, size, w.to_f32(), h.to_f32()), back, mut picture) catch { e => fail drawing(e) }
+        let bar = settings.bar
+        painter.paint(actor.rig, w, h, seen.view(near, size, w.to_f32(), h.to_f32()), if bar { [0.0, 0.0, 0.0, 0.0] } else { back }, mut picture) catch { e => fail drawing(e) }
+        if bar { straighten(mut picture) }
+        let hour = hour_now(wall())
+        // painted once the window has stopped changing; until then the old one is stretched
+        let paint_room = bar && (s.w != room_w || s.h != room_h || hour != room_hour) && (s.room.is_none() || (s.w == seen_w && s.h == seen_h))
+        seen_w = s.w
+        seen_h = s.h
         let _ = r.with_window(ui.app.Main {}) { mut win =>
             s.picture = win.replace_image(s.picture, picture, w.to_u64(), h.to_u64())
+            if paint_room {
+                let (pixels, rw, rh) = room(p, s.w, s.h, hour)
+                s.room = win.replace_image(s.room, pixels, rw, rh)
+                room_w = s.w
+                room_h = s.h
+                room_hour = hour
+            }
             rewrap(mut s.log, p.chat_w - PAD * 2.0, win)
         }
         follow(mut r, mut s, r.now_ns())
     }
+    keep(mut s, f)
     if s.camera != kept { let _ = write_camera(f, s.camera) }
 }

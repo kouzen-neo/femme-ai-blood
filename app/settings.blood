@@ -11,11 +11,15 @@ pub struct Settings {
     fps: u32 = 60
     /// The largest texture side sent to the graphics card.
     texture: u32 = 4096
+    /// Shows the bar behind her.
+    bar: bool = true
+    /// Lets her say something first, when the person comes back or stays quiet for long.
+    speaks_first: bool = true
 }
 
 pub fn Settings.has_api(s: Settings) -> bool { s.api.url != "" && s.api.model != "" }
 
-pub struct Places.Files { settings: str, persona: str, history: str, camera: str, door: str }
+pub struct Places.Files { settings: str, persona: str, history: str, camera: str, kept: str, door: str }
 
 priv fn base(name: str, under: str) -> str needs { std.sys.Env } {
     std.sys.Env.var_non_empty(name) ?? "${std.sys.Env.var_non_empty("HOME") ?? "."}/$under"
@@ -25,7 +29,7 @@ pub fn files() -> Places.Files needs { std.sys.Env } {
     let config = "${base("XDG_CONFIG_HOME", ".config")}/femme"
     let data = "${base("XDG_DATA_HOME", ".local/share")}/femme"
     let run = std.sys.Env.var_non_empty("XDG_RUNTIME_DIR") ?? data.clone()
-    Places.Files { settings: "$config/settings.json", persona: "$config/persona.md", history: "$data/history.json", camera: "$data/view.json", door: "$run/femme.sock" }
+    Places.Files { settings: "$config/settings.json", persona: "$config/persona.md", history: "$data/history.json", camera: "$data/view.json", kept: "$data/heart.json", door: "$run/femme.sock" }
 }
 
 priv fn trouble(e: std.sys.IoError) -> live2d_load.Problem { live2d_load.Problem { text: "$e" } }
@@ -46,7 +50,9 @@ const FIRST_SETTINGS: str = r#"{
   "femme": "",
   "api": { "url": "", "model": "", "key": "" },
   "fps": 60,
-  "texture": 4096
+  "texture": 4096,
+  "bar": true,
+  "speaks_first": true
 }
 "#
 
@@ -85,4 +91,14 @@ pub fn read_camera(f: Places.Files) -> Camera needs { std.sys.Fs } {
 
 pub fn write_camera(f: Places.Files, c: Camera) -> bool needs { std.sys.Fs } {
     (try std.sys.Fs.write(f.camera, std.bytes.of_str(std.json.encode(c)))) is .Ok(_)
+}
+
+/// Her mood, her memory and the music switch. A damaged file stops the start, so that her memory isn't written over.
+pub fn read_kept(f: Places.Files) -> Kept needs { std.sys.Fs } fails { live2d_load.Problem } {
+    let text = read_or_start(f.kept, "{}")?
+    std.json.decode<Kept>(text) catch { e => fail live2d_load.Problem { text: "${f.kept}: ${e.format()}" } }
+}
+
+pub fn write_kept(f: Places.Files, k: Kept) -> bool needs { std.sys.Fs } {
+    (try std.sys.Fs.write(f.kept, std.bytes.of_str(std.json.encode(k)))) is .Ok(_)
 }

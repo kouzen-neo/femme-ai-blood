@@ -1,0 +1,60 @@
+/// Where Femme looks: at the pointer, at what is being typed, at the person, or just around.
+namespace femme
+
+const FOLLOWS_NS: u64 = 4_000_000_000
+const READS_NS: u64 = 1_500_000_000
+
+pub struct Gaze {
+    priv px: f32 = 0.0
+    priv py: f32 = 0.0
+    priv moved_at: u64 = 0
+    priv typed_at: u64 = 0
+    /// A glance around, and when the next one comes.
+    priv x: f32 = 0.0
+    priv y: f32 = 0.0
+    priv next_at: u64 = 0
+    priv seed: u32 = 0x5bd1_e995
+}
+
+/// Numbers from 0 to 1 that look random.
+pub fn roll(mut seed: u32) -> f32 {
+    seed ^= seed << 13
+    seed ^= seed >> 17
+    seed ^= seed << 5
+    (seed >> 8).to_f32() / 16777216.0
+}
+
+/// The way to look, -1 to 1 on both axes, y up. `hx`, `hy` is her nose in the window, in points.
+pub fn Gaze.step(mut g: Gaze, mut s: State, hx: f32, hy: f32, speaking: bool, now: u64) -> (f32, f32) {
+    if s.pointer is .Some((x, y)) && (x != g.px || y != g.py) {
+        g.px = x
+        g.py = y
+        g.moved_at = now
+    }
+    if s.typed {
+        s.typed = false
+        g.typed_at = now
+    }
+    let p = places(s.w, s.h)
+    let reach = std.f32.max(p.stage_h * 0.6, 1.0)
+    let shy = if s.heart.feeling is .Shy { s.heart.strength * 0.5 } else { 0.0 }
+    if within(g.typed_at, now, READS_NS) {
+        let (fx, fy) = (s.w - p.chat_w * 0.6, s.h - 40.0)
+        return toward(fx - hx, fy - hy, reach, 0.7)
+    }
+    if s.focused && s.pointer is .Some(_) && within(g.moved_at, now, FOLLOWS_NS) { return toward(g.px - hx, g.py - hy, reach, 1.0) }
+    if now >= g.next_at {
+        g.next_at = now + 2_000_000_000 + (roll(mut g.seed) * 4.0e9).to_u64()
+        // mostly back to the person
+        let away = roll(mut g.seed) < 0.45
+        g.x = if away { roll(mut g.seed) * 1.2 - 0.6 } else { 0.0 }
+        g.y = if away { roll(mut g.seed) * 0.6 - 0.3 } else { 0.0 }
+    }
+    if speaking { (g.x * 0.3 + shy, g.y * 0.3 - shy) } else { (g.x + shy, g.y - shy) }
+}
+
+priv fn within(at: u64, now: u64, ns: u64) -> bool { at > 0 && now - at < ns }
+
+priv fn toward(dx: f32, dy: f32, reach: f32, share: f32) -> (f32, f32) {
+    (std.f32.clamp(dx / reach, -1.0, 1.0) * share, std.f32.clamp(-dy / reach, -1.0, 1.0) * share)
+}

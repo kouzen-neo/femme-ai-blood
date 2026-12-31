@@ -6,6 +6,8 @@ const CLOSE: f32 = 0.08
 const OPEN: f32 = 0.14
 /// How fast the look follows its target, per second.
 const FOLLOW: f32 = 6.0
+/// How fast a pose comes and goes, per second.
+const SETTLE: f32 = 4.0
 /// How fast the mouth follows the voice, per second.
 const LIPS: f32 = 22.0
 
@@ -26,6 +28,9 @@ pub struct Actor {
     /// How far the voice opens the mouth, 0 to 1.
     voice: f32 = 0.0
 
+    /// What a mood adds to each parameter, and how much of it is there already.
+    priv wanted: Vec<f32>
+    priv posed: Vec<f32>
     priv physics: Physics
     priv blink: Vec<u64>
     priv lips: Vec<u64>
@@ -57,6 +62,8 @@ pub fn Actor.new(move rig: Rig, move expressions: Vec<Expression>, move motions:
         motions: move motions
         idle
         physics: move physics
+        wanted: Vec.filled(rig.values.len(), 0.0f32)
+        posed: Vec.filled(rig.values.len(), 0.0f32)
         face: Face {}
         resting: Playing { motion: idle ?? 0 }
         playing: .None
@@ -82,6 +89,15 @@ pub fn Actor.motion(a: Actor, name: str) -> Option<u64> {
 
 /// Puts on an expression, or takes it off.
 pub fn Actor.wear(mut a: Actor, expression: Option<u64>) { a.face.wear(expression) }
+
+/// Holds a pose over the idle motion: names of parameters and shares of their range. Faces go over it.
+pub fn Actor.pose(mut a: Actor, shares: Vec<(str, f32)>) {
+    for i in 0..a.wanted.len() { a.wanted[i] = 0.0 }
+    for (name, share) in shares {
+        let p = a.rig.param(name) ?? continue
+        a.wanted[p] += share * (if share > 0.0 { a.rig.moc.param_max[p] } else if a.rig.moc.param_min[p] < 0.0 { -a.rig.moc.param_min[p] } else { a.rig.moc.param_max[p] })
+    }
+}
 
 /// Plays a motion once, then idles again.
 pub fn Actor.play(mut a: Actor, motion: u64) { a.playing = .Some(Playing { motion }) }
@@ -149,6 +165,10 @@ pub fn Actor.update(mut a: Actor, dt: f32) {
     a.shift(head[2], x * 0.8)
     a.shift(head[3], y * 0.8)
     a.shift(head[4], x * 0.25)
+    for i in 0..a.posed.len() {
+        a.posed[i] = near(a.posed[i], a.wanted[i], SETTLE, dt)
+        a.rig.values[i] = std.f32.clamp(a.rig.values[i] + a.posed[i], a.rig.moc.param_min[i], a.rig.moc.param_max[i])
+    }
     a.face.apply(a.expressions, dt, mut a.rig.values)
     let open = a.eyes(dt)
     for i in 0..a.blink.len() { a.rig.values[a.blink[i]] *= open }

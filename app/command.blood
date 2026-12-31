@@ -36,6 +36,8 @@ pub fn parse(args: Vec<str>) -> Order fails { live2d_load.Problem } {
         }
         "wait" => .Wait { seconds: number(first, 30)? }
         "history" => .History { count: number(first, 20)? }
+        "remember" => .Remember { text: std.text.join(plain, " ") }
+        "forget" => .Forget { text: std.text.join(plain, " ") }
         "state" => .State
         _ => fail live2d_load.Problem { text: "unknown command ${args[0]}\n$HELP" }
     }
@@ -66,9 +68,12 @@ pub fn command(args: Vec<str>, door_path: str) -> u8 needs { std.sys.Net, std.sy
 /// An answer in words, for people and agents alike.
 pub fn answer_text(order: Order, a: Answer) -> str {
     match order {
-        .Wait { .. } => std.text.join([m.text.clone() for m in a.messages], "\n")
+        .Wait { .. } => {
+            let said = std.text.join([m.text.clone() for m in a.messages], "\n")
+            if a.now == "" { said } else if said == "" { "(${a.now})" } else { "$said\n(${a.now})" }
+        }
         .History { .. } => std.text.join(["${m.who}: ${m.text}" for m in a.messages], "\n")
-        .State => "view: ${a.view}\nexpressions: ${listed(a.faces)}\nmotions: ${listed(a.motions)}\n\n${a.persona}"
+        .State => "view: ${a.view}\nexpressions: ${listed(a.faces)}\nmotions: ${listed(a.motions)}\n\n${a.persona}\n\n${a.now}"
         _ => ""
     }
 }
