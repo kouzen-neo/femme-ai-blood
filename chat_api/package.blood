@@ -1,0 +1,7 @@
+/// Streaming chat with any server that speaks the OpenAI chat completions API.
+Package {
+    name: "chat_api"
+    src: "."
+    caps: [.Clock, .Fs, .Net, .Process, .Random, .Scheduler]
+    deps: [Dep { name: "http", source: .Blood, caps: [.Clock, .Fs, .Net, .Process, .Random, .Scheduler] }]
+}

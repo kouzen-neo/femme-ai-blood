@@ -1,0 +1,79 @@
+namespace femme
+
+@derive(std.Json)
+priv struct Named { name: str }
+
+@derive(std.Json)
+priv struct SayArgs { text: str, expression: str = "", motion: str = "" }
+
+@derive(std.Json)
+priv struct ViewArgs { full_body: bool }
+
+@derive(std.Json)
+priv struct WaitArgs { seconds: u64 = 30 }
+
+@derive(std.Json)
+priv struct CountArgs { count: u64 = 20 }
+
+const NAME_ONLY: str = r#"{"type":"object","properties":{"name":{"type":"string"}},"required":["name"]}"#
+
+priv fn tools() -> Vec<mcp.Tool> fails { mcp.Error } {
+    [
+        mcp.Tool.new("femme_say", "Femme says this in her window, with moving lips. Expression and motion are optional; names come from femme_state. Tags such as [Joy] inside the text change her face midway.", mcp.Schema.parse(r#"{"type":"object","properties":{"text":{"type":"string"},"expression":{"type":"string"},"motion":{"type":"string"}},"required":["text"]}"#)?)
+        mcp.Tool.new("femme_wait", "Waits up to `seconds` for the next message the person writes to Femme and returns it. Empty when none came; call it again to keep listening. Answer with femme_say.", mcp.Schema.parse(r#"{"type":"object","properties":{"seconds":{"type":"integer","minimum":0,"maximum":3600}}}"#)?)
+        mcp.Tool.new("femme_expression", "Changes Femme's face. \"neutral\" clears it.", mcp.Schema.parse(NAME_ONLY)?)
+        mcp.Tool.new("femme_motion", "Plays one of Femme's motions.", mcp.Schema.parse(NAME_ONLY)?)
+        mcp.Tool.new("femme_view", "Shows Femme close up or with her full body.", mcp.Schema.parse(r#"{"type":"object","properties":{"full_body":{"type":"boolean"}},"required":["full_body"]}"#)?)
+        mcp.Tool.new("femme_history", "The last lines of the conversation.", mcp.Schema.parse(r#"{"type":"object","properties":{"count":{"type":"integer","minimum":1,"maximum":200}}}"#)?)
+        mcp.Tool.new("femme_state", "Who Femme is, when she makes which face, and the names of her expressions and motions. Read this first.", mcp.Schema.parse(r#"{"type":"object","properties":{}}"#)?)
+    ]
+}
+
+priv fn order_of(call: mcp.Tool.Call) -> Order fails { std.json.Bad, mcp.Error } {
+    match call.name {
+        "femme_say" => {
+            let a = call.decode<SayArgs>()?
+            .Say { text: a.text.clone(), face: a.expression.clone(), motion: a.motion.clone() }
+        }
+        "femme_wait" => .Wait { seconds: call.decode<WaitArgs>()?.seconds }
+        "femme_expression" => .Face { name: call.decode<Named>()?.name.clone() }
+        "femme_motion" => .Motion { name: call.decode<Named>()?.name.clone() }
+        "femme_view" => .View { full: call.decode<ViewArgs>()?.full_body }
+        "femme_history" => .History { count: call.decode<CountArgs>()?.count }
+        _ => .State
+    }
+}
+
+pub fn serve_mcp(door_path: str) -> u8 needs { std.sys.Stdio, std.sys.Net, std.sys.Unix } {
+    try {
+        let session = mcp.Session.new(mcp.Session.Config.new("femme", "0.1.0"), mcp.Catalog.new(tools: tools()?)?)?
+        let runner = mcp.stdio.Runner.new()
+        while runner.next(mut session)? is .Some(event) {
+            match move event {
+                .CallTool(call) => {
+                    let asked: Option<Order> = try order_of(call)
+                    let out = match asked {
+                        .None => mcp.Tool.Result.error("the arguments don't fit this tool")
+                        .Some(order) => {
+                            let a = send(door_path, order)
+                            let text = answer_text(order, a)
+                            if !a.ok { mcp.Tool.Result.error(a.error.clone()) } else if text != "" { mcp.Tool.Result.text(move text) } else { mcp.Tool.Result.text(if order is .Wait { .. } { "No message yet." } else { "Done." }) }
+                        }
+                    }
+                    let _ = session.reply_tool(call.id, move out)
+                }
+                _ => ()
+            }
+        }
+        0
+    } catch {
+        mcp.Error { message, .. } => {
+            std.sys.Stdio.eprintln("femme: $message")
+            1
+        }
+        mcp.stdio.Error { message, .. } => {
+            std.sys.Stdio.eprintln("femme: $message")
+            1
+        }
+    }
+}

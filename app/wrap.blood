@@ -1,0 +1,50 @@
+namespace femme
+
+/// Where the character at byte `at` ends.
+priv fn next_char(s: str, at: u64) -> u64 {
+    let b: [u8] = s
+    let end = at
+    if end < b.len() { end += 1 }
+    while end < b.len() && b[end] & 0xc0 == 0x80 { end += 1 }
+    end
+}
+
+/// Breaks text into lines no wider than `room`. `measure` returns a piece's width.
+pub fn wrap(text: str, room: f32, measure: str -> f32) -> Vec<str> {
+    let out: Vec<str> = []
+    for para in text.split("\n") {
+        let line = ""
+        for word in para.split(" ") {
+            let longer = if line == "" { word.clone() } else { "$line $word" }
+            if measure(longer) <= room {
+                line = move longer
+                continue
+            }
+            if line != "" { out.push(move line) }
+            line = word.clone()
+            // a word wider than the line, such as a link, breaks anywhere
+            while measure(line) > room {
+                let fit = next_char(line, 0)
+                loop {
+                    let end = next_char(line, fit)
+                    if end == fit || measure(line[0..end].clone()) > room { break }
+                    fit = end
+                }
+                if fit >= line.len() { break }
+                out.push(line[0..fit].clone())
+                line = line[fit..line.len()].clone()
+            }
+        }
+        out.push(move line)
+    }
+    out
+}
+
+priv fn width(s: str) -> f32 { s.len().to_f32() }
+
+test "wrapping keeps every word and breaks long ones" {
+    assert wrap("satu dua tiga", 8.0, width) == ["satu dua", "tiga"]
+    assert wrap("a\n\nb", 8.0, width) == ["a", "", "b"]
+    assert wrap("abcdefghij", 4.0, width) == ["abcd", "efgh", "ij"]
+    assert wrap("é", 1.0, width) == ["é"]
+}

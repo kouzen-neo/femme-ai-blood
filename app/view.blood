@@ -1,0 +1,77 @@
+namespace femme
+
+const BACK: u32 = 0x17151a
+const FIELD: u32 = 0x242128
+const EDGE: u32 = 0x3a3540
+const TEXT: u32 = 0xece8ee
+const MUTED: u32 = 0x9a92a0
+/// Femme's hair.
+const ACCENT: u32 = 0xe0869c
+
+fn ink(rgb: u32) -> ui.Color { ui.Color.from_rgb(rgb, 1.0) }
+
+pub const BODY_SIZE: f32 = 15.0
+
+pub fn body_font() -> ui.Font { ui.Font.sized(BODY_SIZE, ui.FACE_REGULAR) }
+
+pub fn draw(s: State, mut v: ui.View<Msg>) {
+    let p = places(s.w, s.h)
+    let root = v.style(ui.Style { bg: .Some(ink(BACK)) })
+    if p.beside {
+        v.row("root", ui.Box { w: .Fill, h: .Fill, style: root }) { mut v =>
+            stage(s, p, mut v)
+            chat(s, p, mut v)
+        }
+    } else {
+        v.col("root", ui.Box { w: .Fill, h: .Fill, style: root }) { mut v =>
+            stage(s, p, mut v)
+            chat(s, p, mut v)
+        }
+    }
+}
+
+priv fn stage(s: State, p: Places, mut v: ui.View<Msg>) {
+    v.stack("stage", ui.Box { w: .Fixed(p.stage_w), h: .Fixed(p.stage_h) }) { mut v =>
+        if !s.picture.is_none() { v.image("femme", ui.Size { w: p.stage_w, h: p.stage_h }, s.picture) }
+        v.row("tools", ui.Box { w: .Fill, h: .Hug, pad: ui.Insets.all(PAD) }) { mut v =>
+            let quiet = v.style(ui.Style {
+                font: ui.Font.sized(13.0, ui.FACE_REGULAR), color: .Some(ink(MUTED)), hover_color: .Some(ink(TEXT))
+                pad: ui.Insets.xy(10.0, 6.0), radius: 6.0, border: .Some(ink(EDGE)), border_w: 1.0
+            })
+            v.button_styled("view", if s.full_body { "Dekat" } else { "Seluruh badan" }, quiet, .View)
+        }
+    }
+}
+
+priv fn chat(s: State, p: Places, mut v: ui.View<Msg>) {
+    v.col("chat", ui.Box { w: .Fixed(p.chat_w), h: .Fixed(p.chat_h), pad: ui.Insets.all(PAD), gap: 12.0 }) { mut v =>
+        v.scroll("log", ui.Box { w: .Fill, h: .Fill, gap: 16.0 }) { mut v =>
+            for i in 0..s.log.len() { bubble(s.log[i], i, mut v) }
+        }
+        if s.status != "" {
+            let small = v.style(ui.Style { font: ui.Font.sized(13.0, ui.FACE_REGULAR), color: .Some(ink(MUTED)) })
+            v.text("status", s.status, small)
+        }
+        v.row("entry", ui.Box { w: .Fill, h: .Hug, gap: 10.0, align: .Center }) { mut v =>
+            let box = v.style(ui.Style { bg: .Some(ink(FIELD)), radius: 8.0, pad: ui.Insets.xy(12.0, 10.0), font: body_font() })
+            v.field("text", "Tulis pesan", s.draft, ui.FieldSpec { h: .Fixed(42.0), style: box }) { move text => Msg.Typed { text: move text } }
+            v.on_key(.Enter, ui.Mods {}, .Send)
+            let go = v.style(ui.Style {
+                bg: .Some(ink(ACCENT)), hover_bg: .Some(ui.Color.over_srgb(ink(ACCENT), ink(0xffffff), 0.12)), color: .Some(ink(BACK))
+                radius: 8.0, pad: ui.Insets.xy(16.0, 12.0), font: ui.Font.sized(14.0, ui.FACE_MEDIUM)
+            })
+            v.button_styled("send", "Kirim", go, .Send)
+        }
+    }
+}
+
+priv fn bubble(l: Line, i: u64, mut v: ui.View<Msg>) {
+    v.col_ix(i, ui.Box { w: .Fill, h: .Hug, gap: 4.0 }) { mut v =>
+        let name = v.style(ui.Style { font: ui.Font.sized(13.0, ui.FACE_MEDIUM), color: .Some(ink(MUTED)) })
+        v.text("who", match l.who { .You => "Anda", .Femme => "Femme" }, name)
+        let text = v.style(ui.Style { font: body_font(), color: .Some(ink(TEXT)) })
+        v.col("text", ui.Box { w: .Fill, h: .Hug, gap: 4.0 }) { mut v =>
+            for n in 0..l.lines.len() { v.col_ix(n, ui.Box { h: .Hug }) { mut v => v.text("line", l.lines[n], text) } }
+        }
+    }
+}

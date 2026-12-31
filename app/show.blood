@@ -1,0 +1,123 @@
+namespace femme
+
+
+priv fn drawing(e: vulkan.Error) -> live2d_load.Problem { live2d_load.Problem { text: e.text() } }
+
+/// The model's height and center when it stands still, in model units.
+@derive(Copy)
+priv struct Extent { top: f32, bottom: f32, center: f32 }
+
+priv fn extent(rig: live2d.Rig) -> Extent {
+    let e = Extent { top: -std.f32.INFINITY, bottom: std.f32.INFINITY, center: 0.0 }
+    let (left, right) = (std.f32.INFINITY, -std.f32.INFINITY)
+    for m in rig.order {
+        let i = m.to_u64()
+        if !rig.looks[i].visible || rig.looks[i].opacity <= 0.0 { continue }
+        let at = rig.vertex_start[i].to_u64()
+        for v in at..at + rig.moc.mesh_vertices[i].to_u64() {
+            left = std.f32.min(left, rig.vertices[v * 2])
+            right = std.f32.max(right, rig.vertices[v * 2])
+            e.top = std.f32.max(e.top, rig.vertices[v * 2 + 1])
+            e.bottom = std.f32.min(e.bottom, rig.vertices[v * 2 + 1])
+        }
+    }
+    e.center = (left + right) / 2.0
+    e
+}
+
+/// Close up shows this share of the height, from the top.
+const CLOSE_UP: f32 = 0.4
+
+/// `near` runs from 0, the whole body, to 1, close up.
+priv fn view_at(e: Extent, near: f32, w: f32, h: f32) -> live2d_gpu.View {
+    let height = (e.top - e.bottom) * (1.08 - (1.08 - CLOSE_UP) * near)
+    let scale = h / height
+    let head_room = (e.top - e.bottom) * 0.04
+    live2d_gpu.View { scale, x: w / 2.0 - e.center * scale, y: (e.top + head_room) * scale }
+}
+
+/// Breaks the lines whose text or room changed.
+priv fn rewrap(mut log: Vec<Line>, room: f32, win: ui.Window) needs { ui.WindowHost } {
+    for i in 0..log.len() {
+        if log[i].width == room && log[i].broken == log[i].text.len() { continue }
+        log[i].lines = wrap(log[i].text, room) { t => win.measure_text(t, BODY_SIZE, 0, "") }
+        log[i].width = room
+        log[i].broken = log[i].text.len()
+    }
+}
+
+/// Keeps the end of the conversation in view, unless the person scrolled up.
+priv fn follow(mut r: ui.app.Runner<ui.app.Main, Msg>, mut s: State, now: u64) {
+    let log = ui.Id.root().child("root").child("chat").child("log")
+    let slot = r.find_slot(ui.app.Main {}) ?? return
+    let taken = r.take_slot(slot)
+    let moved = false
+    if move taken is .Some(w) {
+        defer r.restore_slot(slot, move w)
+        if w.session.scene.scroll_range_of(log) is .Some(range) {
+            let at = w.session.scene.scroll_of(log)
+            if range.most > s.log_end && at >= s.log_end - 2.0 { moved = w.session.scene.eph.scroll_by(log, range.most - at, range.most, now) }
+            s.log_end = range.most
+        }
+    }
+    if moved { r.invalidate(ui.app.Main {}) }
+}
+
+priv fn shell(s: State, mut sh: ui.app.Shell<ui.app.Main, Msg>) {
+    sh.window(ui.app.Main {}, "Femme", 1080.0, 720.0)
+    sh.every("tick", std.time.Duration { ns: s.frame_ns().to_i64() }, .Tick)
+}
+
+/// Shows the window until it closes. `jobs` go to the chat server, `parts` come back.
+pub fn show(settings: Settings, persona: str, f: Places.Files, jobs: std.sync.Channel<Vec<chat_api.Message>>, parts: std.sync.Channel<Part>) needs { ui.WindowHost, vulkan.Driver, std.sys.Fs, std.sys.Clock, std.sys.Net, std.sys.Unix } fails { live2d_load.Problem } {
+    let model = live2d_load.open(settings.femme)?
+    let actor = move model.actor
+    actor.update(0.0)
+    let size = extent(actor.rig)
+    let pixels: Vec<live2d_gpu.Pixels> = [live2d_gpu.Pixels.new(t.w, t.h, t.pixels, settings.texture) for t in model.textures]
+    let painter = live2d_gpu.Painter.new(actor.rig, pixels) catch { e => fail drawing(e) }
+    defer painter.close()
+    let d = door.Door.open(f.door) catch { e => fail live2d_load.Problem { text: "${f.door}: ${e.text()}" } }
+    defer d.close()
+    let talk = Talk.new(actor, persona, settings.has_api())
+    let s = State { fps: settings.fps }
+    for l in read_history(f)? { s.log.push(Line { who: if l.who == "Femme" { .Femme } else { .You }, text: plain(l.text, talk.tags), raw: l.text.clone() }) }
+    let r = ui.app.Runner.open<ui.app.Main, Msg>()
+    defer r.close()
+    let picture = Vec.filled(0, 0u8)
+    let near: f32 = 1.0
+    let last = std.sys.Clock.now()
+    while r.next(mut s, shell, { _w, s, mut v => draw(s, mut v) }, { mut s, move m, mut c => on(mut s, move m, mut c) }) {
+        let info = r.window(ui.app.Main {}) ?? continue
+        s.w = info.w
+        s.h = info.h
+        s.focused = info.focused
+        let now = std.sys.Clock.now()
+        if s.outbox.len() > 0 {
+            for text in s.outbox { talk.hear(mut s, text, mut d, jobs, now) }
+            s.outbox.clear()
+            let _ = write_history(f, said(s.log))
+        }
+        // events between two frames don't need a new picture
+        if now - last < s.frame_ns() * 3 / 4 { continue }
+        let dt = std.f32.min((now - last).to_f32() / 1.0e9, 0.1)
+        last = now
+        while parts.try_recv() is .Ok(part) { talk.take(mut s, part, now) }
+        for heard in d.poll() { talk.obey(mut s, mut actor, heard, mut d, now) }
+        if talk.go_on(mut s, mut actor, mut d, dt, now) { let _ = write_history(f, said(s.log)) }
+        actor.update(dt)
+        near += ((if s.full_body { 0.0 } else { 1.0 }) - near) * (1.0 - std.f32.exp(-7.0 * dt))
+        let p = places(s.w, s.h)
+        let (w, h) = ((p.stage_w * info.scale).to_u32(), (p.stage_h * info.scale).to_u32())
+        if w == 0 || h == 0 { continue }
+        let bytes = w.to_u64() * h.to_u64() * 4
+        if picture.len() != bytes { picture = Vec.filled(bytes, 0u8) }
+        let back: [f32; 4] = [(BACK >> 16).to_f32() / 255.0, (BACK >> 8 & 255).to_f32() / 255.0, (BACK & 255).to_f32() / 255.0, 1.0]
+        painter.paint(actor.rig, w, h, view_at(size, near, w.to_f32(), h.to_f32()), back, mut picture) catch { e => fail drawing(e) }
+        let _ = r.with_window(ui.app.Main {}) { mut win =>
+            s.picture = win.replace_image(s.picture, picture, w.to_u64(), h.to_u64())
+            rewrap(mut s.log, p.chat_w - PAD * 2.0, win)
+        }
+        follow(mut r, mut s, r.now_ns())
+    }
+}

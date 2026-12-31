@@ -1,0 +1,28 @@
+namespace femme
+
+/// What an agent asks of the running window: one JSON line.
+@derive(std.Json, Eq)
+pub enum Order {
+    Say { text: str, face: str = "", motion: str = "" }
+    Face { name: str }
+    Motion { name: str }
+    View { full: bool }
+    /// The next message the person wrote, waiting up to `seconds` for one.
+    Wait { seconds: u64 = 30 }
+    History { count: u64 = 20 }
+    State
+}
+
+/// The answer: one JSON line.
+@derive(std.Json)
+pub struct Answer {
+    ok: bool = true
+    @std.Json(omit_empty: true) error: str = ""
+    @std.Json(omit_empty: true) messages: Vec<Said> = []
+    @std.Json(omit_empty: true) faces: Vec<str> = []
+    @std.Json(omit_empty: true) motions: Vec<str> = []
+    @std.Json(omit_empty: true) view: str = ""
+    @std.Json(omit_empty: true) persona: str = ""
+}
+
+pub fn refusal(text: str) -> Answer { Answer { ok: false, error: text.clone() } }

@@ -1,0 +1,112 @@
+namespace chat_api
+
+/// `url` is the part before `/chat/completions`, such as `https://api.example.com/v1`.
+pub struct Server { pub url: str, pub model: str, pub key: str }
+
+@derive(std.Json, Eq)
+pub struct Message { pub role: str, pub content: str }
+
+pub struct Problem { pub text: str }
+
+@derive(std.Json)
+priv struct Ask { model: str, messages: Vec<Message>, stream: bool }
+
+@derive(std.Json)
+priv struct Fault { message: str = "" }
+
+@derive(std.Json)
+priv struct Delta { content: Option<str> }
+
+@derive(std.Json)
+priv struct Choice { delta: Option<Delta> }
+
+@derive(std.Json)
+priv struct Chunk { choices: Option<Vec<Choice>>, error: Option<Fault> }
+
+pub fn endpoint(url: str) -> str {
+    let base = url.trim()
+    let end = base.len()
+    while end > 0 && base[..end].ends_with("/") { end -= 1 }
+    if base[..end].ends_with("/chat/completions") { base[..end].clone() } else { "${base[..end]}/chat/completions" }
+}
+
+/// The text one stream event adds.
+pub fn piece(data: str) -> str fails { Problem } {
+    let chunk = std.json.decode<Chunk>(data) catch { e => fail Problem { text: "unreadable reply: ${e.format()}" } }
+    if chunk.error is .Some(e) { fail Problem { text: e.message.clone() } }
+    if chunk.choices is .Some(choices) {
+        if choices.len() > 0 && choices[0].delta is .Some(delta) && delta.content is .Some(text) { return text.clone() }
+    }
+    ""
+}
+
+/// What a failed reply says went wrong.
+priv fn complaint(status: u16, body: [u8]) -> str {
+    let said = (try std.json.decode_bytes<Chunk>(body))
+    if said is .Ok(chunk) {
+        if chunk.error is .Some(e) && e.message != "" { return "$status: ${e.message}" }
+    }
+    "the server answered $status"
+}
+
+/// Sends the conversation and hands over each piece of the reply. Return `false` from `on` to stop.
+pub fn stream(server: Server, messages: Vec<Message>, on: |str| -> bool) needs { http.Client } fails { Problem } {
+    let ask = Ask { model: server.model.clone(), messages: messages.clone(), stream: true }
+    let request = http.ClientRequest.post(endpoint(server.url)).with_json(ask).with_timeout(http.ClientTimeout.streaming())
+    if server.key != "" {
+        request = (move request).with_bearer(server.key) catch { _ => fail Problem { text: "the API key has characters a header can't hold" } }
+    }
+    let opened = http.Client.open(request) catch { e => fail Problem { text: e.describe() } }
+    let (status, _headers, body) = http.OpenedResponse.into_parts(move opened)
+    defer http.Client.close_body_quiet(move body)
+    if status < 200 || status > 299 {
+        let first = http.Client.read_body(mut body, 65536) catch { _ => http.ClientBodyChunk {} }
+        fail Problem { text: complaint(status, first.data) }
+    }
+    let events = http.SseParser.new()
+    loop {
+        let chunk = http.Client.read_body(mut body, 65536) catch { e => fail Problem { text: e.describe() } }
+        let at: u64 = 0
+        loop {
+            let event = events.step(chunk.data, mut at) catch { _ => fail Problem { text: "the reply is not an event stream" } }
+            let e = event ?? break
+            if e.data == "[DONE]" { return }
+            let text = piece(e.data)?
+            if text != "" && !on(text) { return }
+        }
+        if chunk.done { return }
+    }
+}
+
+test "the address may end with a slash or the whole path" {
+    assert endpoint("http://a/v1") == "http://a/v1/chat/completions"
+    assert endpoint(" http://a/v1/ ") == "http://a/v1/chat/completions"
+    assert endpoint("http://a/v1/chat/completions") == "http://a/v1/chat/completions"
+}
+
+test "pieces, empty chunks and errors" {
+    assert piece("{\"choices\":[{\"delta\":{\"content\":\"hai\"}}]}")? == "hai"
+    assert piece("{\"choices\":[{\"delta\":{\"role\":\"assistant\",\"content\":null}}]}")? == ""
+    assert piece("{\"choices\":[],\"usage\":{\"total_tokens\":3}}")? == ""
+    assert (try piece("{\"error\":{\"message\":\"full\"}}")) is .Err(e) && e.text == "full"
+}
+
+test "a reply arrives in pieces" {
+    provide { http.Client.Stub(.empty()) } {
+        http.ClientStubCtrl.on_post("/v1/chat/completions", 200, "data: {\"choices\":[{\"delta\":{\"content\":\"ha\"}}]}\n\ndata: {\"choices\":[{\"delta\":{\"content\":\"lo\"}}]}\n\ndata: [DONE]\n\n")
+        let got = ""
+        stream(Server { url: "https://a.test/v1", model: "m", key: "k" }, [Message { role: "user", content: "hi" }]) { t =>
+            got.push(t)
+            true
+        }?
+        assert got == "halo"
+    }
+}
+
+test "a refusal says why" {
+    provide { http.Client.Stub(.empty()) } {
+        http.ClientStubCtrl.on_post("/v1/chat/completions", 401, "{\"error\":{\"message\":\"bad key\"}}")
+        let r = try stream(Server { url: "https://a.test/v1", model: "m", key: "k" }, []) { _ => true }
+        assert r is .Err(e) && e.text == "401: bad key"
+    }
+}

@@ -1,0 +1,78 @@
+namespace femme
+
+@derive(std.Json)
+pub struct Api { url: str = "", model: str = "", key: str = "" }
+
+@derive(std.Json)
+pub struct Settings {
+    /// Path of Femme's `.model3.json`.
+    femme: str = ""
+    api: Api = Api {}
+    fps: u32 = 60
+    /// The largest texture side sent to the graphics card.
+    texture: u32 = 4096
+}
+
+pub fn Settings.has_api(s: Settings) -> bool { s.api.url != "" && s.api.model != "" }
+
+pub struct Places.Files { settings: str, persona: str, history: str, door: str }
+
+priv fn base(name: str, under: str) -> str needs { std.sys.Env } {
+    std.sys.Env.var_non_empty(name) ?? "${std.sys.Env.var_non_empty("HOME") ?? "."}/$under"
+}
+
+pub fn files() -> Places.Files needs { std.sys.Env } {
+    let config = "${base("XDG_CONFIG_HOME", ".config")}/femme"
+    let data = "${base("XDG_DATA_HOME", ".local/share")}/femme"
+    let run = std.sys.Env.var_non_empty("XDG_RUNTIME_DIR") ?? data.clone()
+    Places.Files { settings: "$config/settings.json", persona: "$config/persona.md", history: "$data/history.json", door: "$run/femme.sock" }
+}
+
+priv fn trouble(e: std.sys.IoError) -> live2d_load.Problem { live2d_load.Problem { text: "$e" } }
+
+/// Reads a file, writing `first` into it when it isn't there yet.
+priv fn read_or_start(path: str, first: str) -> str needs { std.sys.Fs } fails { live2d_load.Problem } {
+    let there = std.sys.Fs.exists(path) catch { e => fail trouble(e) }
+    if !there {
+        std.sys.Fs.make_dir_all(std.path.parent(path) ?? ".") catch { e => fail trouble(e) }
+        // new files are readable by this user only
+        std.sys.Fs.write(path, std.bytes.of_str(first)) catch { e => fail trouble(e) }
+        return first.clone()
+    }
+    std.sys.Fs.read_text(path) catch { _ => fail live2d_load.Problem { text: "$path: can't be read as text" } }
+}
+
+const FIRST_SETTINGS: str = r#"{
+  "femme": "",
+  "api": { "url": "", "model": "", "key": "" },
+  "fps": 60,
+  "texture": 4096
+}
+"#
+
+pub fn read_settings(f: Places.Files) -> Settings needs { std.sys.Fs, std.sys.Env } fails { live2d_load.Problem } {
+    let text = read_or_start(f.settings, FIRST_SETTINGS)?
+    let s = std.json.decode<Settings>(text) catch { e => fail live2d_load.Problem { text: "${f.settings}: ${e.format()}" } }
+    if std.sys.Env.var_non_empty("FEMME_API_KEY") is .Some(key) { s.api.key = key }
+    s.fps = std.num.min(std.num.max(s.fps, 10), 240)
+    s
+}
+
+pub fn read_persona(f: Places.Files) -> str needs { std.sys.Fs } fails { live2d_load.Problem } { read_or_start(f.persona, PERSONA)? }
+
+/// A line of the conversation as kept on disk and shown to agents.
+@derive(std.Json)
+pub struct Said { who: str, text: str }
+
+/// How many lines are kept.
+const KEPT: u64 = 200
+
+pub fn read_history(f: Places.Files) -> Vec<Said> needs { std.sys.Fs } fails { live2d_load.Problem } {
+    let text = read_or_start(f.history, "[]")?
+    std.json.decode<Vec<Said>>(text) catch { e => fail live2d_load.Problem { text: "${f.history}: ${e.format()}" } }
+}
+
+pub fn write_history(f: Places.Files, lines: Vec<Said>) -> bool needs { std.sys.Fs } {
+    let from = if lines.len() > KEPT { lines.len() - KEPT } else { 0 }
+    (try std.sys.Fs.write(f.history, std.bytes.of_str(std.json.encode(lines[from..lines.len()].to_vec())))) is .Ok(_)
+}

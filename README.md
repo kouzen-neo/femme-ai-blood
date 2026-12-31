@@ -1,1 +1,51 @@
 # femme-ai-blood
+
+Femme on your desktop: a Live2D character you can chat with. She talks, moves her lips and changes her face with the conversation. Written in [Blood](https://github.com/anomalyco/blood).
+
+The model files are not included.
+
+## Build
+
+Needs Blood 0.0.28, Clang 19 or newer, Vulkan and `libwgpu_native` v29 (see `pkg/ui/README.md` in Blood).
+
+```sh
+BLOOD_CC=clang blood build femme.main --release -o femme
+```
+
+## Set up
+
+Start `femme` once; it writes `~/.config/femme/settings.json`. Fill in:
+
+- `femme`: the path of `Femme.model3.json`
+- `api`: `url`, `model` and `key` of any server with the OpenAI chat API, such as `https://api.example.com/v1`. Leave them empty to let an agent speak for Femme. The key can also come from `FEMME_API_KEY`.
+- `fps`: 60, or 120 on a fast screen
+- `texture`: 4096, or 2048 to save memory
+
+`~/.config/femme/persona.md` says who she is and when she makes which face.
+
+## Steer her from outside
+
+```sh
+femme say "Halo, Darling" --expr Joy --motion Hello
+femme expr Smirk
+femme view full
+femme wait 60        # prints the next message written to her
+femme state          # names of faces and motions, and how she behaves
+```
+
+For an agent, add `femme mcp` as an MCP server, for example `claude mcp add --scope user femme -- /path/to/femme mcp`. Tell it to read `femme_state` first, then to answer each `femme_wait` with `femme_say`. Only programs of the same user on the same computer can reach her.
+
+## Packages
+
+| Package | What it does |
+| --- | --- |
+| `live2d` | reads models, motions, expressions and physics, and moves them |
+| `live2d_load` | opens a model folder |
+| `live2d_gpu` | draws a model with Vulkan |
+| `raster` | draws a model without a graphics card |
+| `spirv` | writes shaders |
+| `vulkan` | the part of Vulkan 1.0 needed here |
+| `chat_api` | streaming chat |
+| `door` | commands over a local socket |
+| `app` | the window, the CLI and MCP |
+| `preview` | draws one picture to a file |

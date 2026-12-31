@@ -1,0 +1,187 @@
+namespace door
+
+/// The longest line either side may send.
+pub const LINE_MAX: u64 = 1048576
+
+pub enum Error {
+    /// Another program already listens there.
+    Taken
+    /// No program listens there.
+    Closed
+    TooLong
+    Io { text: str }
+}
+
+pub fn Error.text(e: Error) -> str {
+    match e {
+        .Taken => "already running"
+        .Closed => "not running"
+        .TooLong => "the line is too long"
+        .Io { text } => text.clone()
+    }
+}
+
+priv fn io(e: std.sys.IoError) -> Error { Error.Io { text: "$e" } }
+
+priv struct Caller { id: u64, fd: std.os.Fd, heard: std.bytes.Bytes, gone: bool }
+
+pub struct Door { path: str, listener: std.os.Fd, callers: Vec<Caller>, next: u64 }
+
+/// A line and the caller waiting for its answer.
+pub struct Heard { pub from: u64, pub line: str }
+
+pub fn Door.open(path: str) -> Door needs { std.sys.Unix, std.sys.Net, std.sys.Fs } fails { Error } {
+    let there = std.sys.Fs.exists(path) catch { e => fail io(e) }
+    if there {
+        match (try std.sys.Unix.connect(path)) {
+            .Ok(fd) => {
+                std.sys.Net.close_quiet(move fd)
+                fail .Taken
+            }
+            // left behind by a program that ended early
+            .Err(_) => std.sys.Fs.remove(path) catch { e => fail io(e) }
+        }
+    }
+    let listener = std.sys.Unix.listen_with_mode(path, 8, 0o600) catch { e => fail io(e) }
+    errdefer std.sys.Net.close_quiet(move listener)
+    std.sys.Net.set_nonblocking(listener, true) catch { e => fail io(e) }
+    Door { path: path.clone(), listener, callers: [], next: 1 }
+}
+
+pub fn Door.close(move d: Door) needs { std.sys.Net, std.sys.Fs } {
+    let Door { path, listener, callers, next: _ } = move d
+    std.sys.Net.close_quiet(move listener)
+    (move callers).drain_with { move c =>
+        let Caller { fd, .. } = move c
+        std.sys.Net.close_quiet(move fd)
+    }
+    std.sys.Fs.remove(path) ?? ()
+}
+
+/// Lines that arrived since the last call. Never waits.
+pub fn Door.poll(mut d: Door) -> Vec<Heard> needs { std.sys.Unix, std.sys.Net } {
+    while (try std.sys.Unix.accept(d.listener)) is .Ok(fd) {
+        let ready = (try std.sys.Net.set_nonblocking(fd, true)) is .Ok(_)
+        d.callers.push(Caller { id: d.next, fd: move fd, heard: std.bytes.Bytes.new(), gone: !ready })
+        d.next += 1
+    }
+    let out: Vec<Heard> = []
+    for i in 0..d.callers.len() {
+        loop {
+            let fresh = std.bytes.Bytes.new()
+            match (try std.sys.Net.recv(d.callers[i].fd, mut fresh)) {
+                .Ok(n) => {
+                    d.callers[i].heard.push_bytes(fresh.view_of())
+                    if n == 0 { d.callers[i].gone = true }
+                    if n == 0 || d.callers[i].heard.len() > LINE_MAX { break }
+                }
+                .Err(e) => {
+                    if !(e.kind is .WouldBlock) { d.callers[i].gone = true }
+                    break
+                }
+            }
+        }
+        while take_line(mut d.callers[i].heard) is .Some(line) { out.push(Heard { from: d.callers[i].id, line }) }
+        if d.callers[i].heard.len() > LINE_MAX { d.callers[i].gone = true }
+    }
+    d.sweep()
+    out
+}
+
+priv fn Door.sweep(mut d: Door) needs { std.sys.Net } {
+    let i: u64 = 0
+    while i < d.callers.len() {
+        if !d.callers[i].gone {
+            i += 1
+            continue
+        }
+        let Caller { fd, .. } = d.callers.remove(i) ?? break
+        std.sys.Net.close_quiet(move fd)
+    }
+}
+
+pub fn Door.is_here(d: Door, id: u64) -> bool {
+    for c in d.callers { if c.id == id { return true } }
+    false
+}
+
+/// Answers a caller. `false` if it left.
+pub fn Door.answer(mut d: Door, to: u64, line: str) -> bool needs { std.sys.Net } {
+    for i in 0..d.callers.len() {
+        if d.callers[i].id != to { continue }
+        // answers are short, so waiting for the caller to read is fine
+        let sent = try {
+            std.sys.Net.set_nonblocking(d.callers[i].fd, false)?
+            std.sys.Net.send(d.callers[i].fd, std.bytes.of_str("$line\n"))?
+            std.sys.Net.set_nonblocking(d.callers[i].fd, true)?
+            true
+        } catch { _ => false }
+        if !sent { d.callers[i].gone = true }
+        return sent
+    }
+    false
+}
+
+priv fn take_line(mut heard: std.bytes.Bytes) -> Option<str> {
+    let all: [u8] = heard.view_of()
+    for i in 0..all.len() {
+        if all[i] != 10 { continue }
+        let line = std.text.from_utf8_lossy(all[0..i])
+        heard.consume(i + 1)
+        return .Some(line)
+    }
+    .None
+}
+
+/// Sends one line to whoever listens at `path` and waits for the answer.
+pub fn ask(path: str, line: str) -> str needs { std.sys.Unix, std.sys.Net } fails { Error } {
+    let fd = std.sys.Unix.connect(path) catch { _ => fail .Closed }
+    defer std.sys.Net.close_quiet(move fd)
+    std.sys.Net.send(fd, std.bytes.of_str("$line\n")) catch { e => fail io(e) }
+    let heard = std.bytes.Bytes.new()
+    loop {
+        if take_line(mut heard) is .Some(answer) { return answer }
+        if heard.len() > LINE_MAX { fail .TooLong }
+        let n = std.sys.Net.recv(fd, mut heard) catch { e => fail io(e) }
+        if n == 0 { fail .Closed }
+    }
+}
+
+test "a line goes in and its answer comes out" {
+    provide { std.sys.SystemFs, std.sys.Net.Live, std.sys.Unix.Live, std.sys.Clock.Live } {
+        let path = "/tmp/femme-door-test-${std.sys.Clock.now()}.sock"
+        let d = Door.open(path)?
+        defer d.close()
+        match (try Door.open(path)) {
+            .Ok(second) => {
+                second.close()
+                assert false
+            }
+            .Err(e) => assert e is .Taken
+        }
+        let fd = std.sys.Unix.connect(path)?
+        defer std.sys.Net.close_quiet(move fd)
+        std.sys.Net.send(fd, std.bytes.of_str("one\ntw"))?
+        let first = d.poll()
+        assert first.len() == 1 && first[0].line == "one"
+        assert d.answer(first[0].from, "yes")
+        let heard = std.bytes.Bytes.new()
+        let _ = std.sys.Net.recv(fd, mut heard)?
+        assert take_line(mut heard) == .Some("yes")
+        std.sys.Net.send(fd, std.bytes.of_str("o\n"))?
+        let second = d.poll()
+        assert second.len() == 1 && second[0].line == "two"
+    }
+}
+
+test "a caller that leaves is forgotten" {
+    provide { std.sys.SystemFs, std.sys.Net.Live, std.sys.Unix.Live, std.sys.Clock.Live } {
+        let path = "/tmp/femme-door-test-${std.sys.Clock.now()}.sock"
+        assert (try ask(path, "hi")) is .Err(e) && e is .Closed
+        let d = Door.open(path)?
+        defer d.close()
+        std.sys.Net.close_quiet(std.sys.Unix.connect(path)?)
+        let _ = d.poll()
+        assert !d.is_here(1)
+    }
+}

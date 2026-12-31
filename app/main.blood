@@ -1,0 +1,60 @@
+/// `femme` opens the window; the other commands steer the window that is open.
+namespace femme
+
+const HELP: str = r#"femme                                    open the window
+femme say TEXT [--expr NAME] [--motion NAME]
+femme expr NAME                          change the face; "neutral" clears it
+femme motion NAME
+femme view full|close
+femme wait [SECONDS]                     print the next message written to Femme
+femme history [COUNT]
+femme state                              list faces and motions, and how Femme behaves
+femme mcp                                the same for agents, over MCP on stdin and stdout"#
+
+pub fn main() -> u8 needs { std.sys.Env, std.sys.Fs, std.sys.Stdio } {
+    let args = std.os.args()
+    let f = files()
+    if args.len() > 0 && !args[0].ends_with(".model3.json") {
+        return provide { std.sys.Net.Live, std.sys.Unix.Live } {
+            match args[0] {
+                "mcp" => serve_mcp(f.door)
+                "help" | "--help" | "-h" => {
+                    print(HELP)
+                    0
+                }
+                _ => command(args, f.door)
+            }
+        }
+    }
+    let given = if args.len() > 0 { args[0].clone() } else { "" }
+    // a chat server on this computer or the home network has no certificate
+    let policy = http.ClientReactorConfig { allow_http: true, allow_private_ips: true }
+    provide { std.sys.Host, std.tasks.PoolTasks, tls.awslc.Sys, tls.awslc.Live, http.DnsLookup, http.Client.Reactor(policy), ui.WindowHost, vulkan.Driver } {
+        match (try open_window(f, given)) {
+            .Ok(_) => 0
+            .Err(e) => {
+                std.sys.Stdio.eprintln("femme: ${e.text}")
+                1
+            }
+        }
+    }
+}
+
+priv fn open_window(f: Places.Files, given: str) needs { std.sys.Env, std.sys.Fs, std.sys.Clock, std.sys.Net, std.sys.Unix, std.tasks.Tasks, http.Client, ui.WindowHost, vulkan.Driver } fails { live2d_load.Problem } {
+    let settings = read_settings(f)?
+    if given != "" { settings.femme = given.clone() }
+    if settings.femme == "" { fail live2d_load.Problem { text: "write the path of Femme.model3.json as \"femme\" in ${f.settings}" } }
+    let persona = read_persona(f)?
+    let server = chat_api.Server { url: settings.api.url.clone(), model: settings.api.model.clone(), key: settings.api.key.clone() }
+    let jobs = std.sync.Channel.unbounded<Vec<chat_api.Message>>()
+    defer std.sync.Channel.release(move jobs)
+    let parts = std.sync.Channel.unbounded<Part>()
+    defer std.sync.Channel.release(move parts)
+    scope {
+        let worker = fork { work(server, jobs, parts) }
+        let shown = try show(settings, persona, f, jobs, parts)
+        std.sync.Channel.close(jobs)
+        std.tasks.Task.cancel(move worker)
+        shown?
+    }
+}

@@ -1,0 +1,77 @@
+namespace femme
+
+pub enum Who { You, Femme }
+
+/// `lines` is `text` broken to fit `width`.
+pub struct Line {
+    who: Who
+    text: str
+    /// The text with its tags, as the model wrote it.
+    raw: str = ""
+    lines: Vec<str> = []
+    width: f32 = 0.0
+    broken: u64 = 0
+}
+
+@derive(Eq)
+pub enum Msg {
+    Typed { text: str }
+    Send
+    View
+    Tick
+}
+
+pub struct State {
+    log: Vec<Line> = []
+    draft: str = ""
+    /// What to say next; the main loop takes it.
+    outbox: Vec<str> = []
+    full_body: bool = false
+    status: str = ""
+    picture: ui.ImageId = ui.ImageId.none()
+    /// The window, in points.
+    w: f32 = 0.0
+    h: f32 = 0.0
+    focused: bool = true
+    fps: u32 = 60
+    /// How far the conversation could scroll in the last frame. Below zero: go to the end.
+    log_end: f32 = 0.0
+}
+
+/// Where things go: side by side, or one above the other in a narrow window.
+@derive(Copy)
+pub struct Places { stage_w: f32, stage_h: f32, chat_w: f32, chat_h: f32, beside: bool }
+
+pub const PAD: f32 = 20.0
+
+pub fn places(w: f32, h: f32) -> Places {
+    if w >= 720.0 {
+        let chat = std.f32.clamp(w * 0.4, 320.0, 460.0)
+        Places { stage_w: w - chat, stage_h: h, chat_w: chat, chat_h: h, beside: true }
+    } else {
+        let stage = std.f32.floor(h * 0.52)
+        Places { stage_w: w, stage_h: stage, chat_w: w, chat_h: h - stage, beside: false }
+    }
+}
+
+pub fn on(mut s: State, move msg: Msg, mut _cmds: ui.Cmds<Msg>) {
+    match move msg {
+        .Typed { text } => s.draft = move text
+        .Send => {
+            let text = s.draft.trim().clone()
+            if text != "" {
+                s.outbox.push(move text)
+                s.draft = ""
+            }
+        }
+        .View => s.full_body = !s.full_body
+        .Tick => {}
+    }
+}
+
+/// Time between frames; half the rate while another window has the focus.
+pub fn State.frame_ns(s: State) -> u64 { 1_000_000_000 / (if s.focused { s.fps } else { std.num.max(s.fps / 2, 10) }).to_u64() }
+
+pub fn said(log: Vec<Line>) -> Vec<Said> {
+    [Said { who: match l.who { .You => "You", .Femme => "Femme" }, text: if l.raw != "" { l.raw.clone() } else { l.text.clone() } } for l in log]
+}

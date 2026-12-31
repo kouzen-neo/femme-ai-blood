@@ -1,0 +1,7 @@
+/// One line in, one line out, over a Unix socket only this user can open.
+Package {
+    name: "door"
+    src: "."
+    caps: [.Fs, .Net]
+    test_caps: [.Clock]
+}

@@ -1,0 +1,84 @@
+namespace femme
+
+/// Sends an order to the open window.
+pub fn send(door_path: str, order: Order) -> Answer needs { std.sys.Net, std.sys.Unix } {
+    let line = door.ask(door_path, std.json.encode(order)) catch {
+        e => return refusal(if e is .Closed { "Femme's window is not open" } else { e.text() })
+    }
+    std.json.decode<Answer>(line) catch { e => refusal("unreadable answer: ${e.format()}") }
+}
+
+/// The order a command line stands for.
+pub fn parse(args: Vec<str>) -> Order fails { live2d_load.Problem } {
+    let plain: Vec<str> = []
+    let face = ""
+    let motion = ""
+    let i: u64 = 1
+    while i < args.len() {
+        let is_face = args[i] == "--expr"
+        if is_face || args[i] == "--motion" {
+            if i + 1 >= args.len() { fail live2d_load.Problem { text: "${args[i]} needs a name" } }
+            if is_face { face = args[i + 1].clone() } else { motion = args[i + 1].clone() }
+            i += 2
+            continue
+        }
+        plain.push(args[i].clone())
+        i += 1
+    }
+    let first = if plain.len() > 0 { plain[0].clone() } else { "" }
+    match args[0] {
+        "say" => .Say { text: std.text.join(plain, " "), face, motion }
+        "expr" => .Face { name: first }
+        "motion" => .Motion { name: first }
+        "view" => {
+            if first != "full" && first != "close" { fail live2d_load.Problem { text: "view is full or close" } }
+            .View { full: first == "full" }
+        }
+        "wait" => .Wait { seconds: number(first, 30)? }
+        "history" => .History { count: number(first, 20)? }
+        "state" => .State
+        _ => fail live2d_load.Problem { text: "unknown command ${args[0]}\n$HELP" }
+    }
+}
+
+priv fn number(text: str, otherwise: u64) -> u64 fails { live2d_load.Problem } {
+    if text == "" { return otherwise }
+    std.text.parse_u64(text) catch { _ => fail live2d_load.Problem { text: "$text is not a number" } }
+}
+
+pub fn command(args: Vec<str>, door_path: str) -> u8 needs { std.sys.Net, std.sys.Unix, std.sys.Stdio } {
+    let order = parse(args) catch {
+        e => {
+            std.sys.Stdio.eprintln("femme: ${e.text}")
+            return 2
+        }
+    }
+    let a = send(door_path, order)
+    if !a.ok {
+        std.sys.Stdio.eprintln("femme: ${a.error}")
+        return 1
+    }
+    let text = answer_text(order, a)
+    if text != "" { print(text) }
+    0
+}
+
+/// An answer in words, for people and agents alike.
+pub fn answer_text(order: Order, a: Answer) -> str {
+    match order {
+        .Wait { .. } => std.text.join([m.text.clone() for m in a.messages], "\n")
+        .History { .. } => std.text.join(["${m.who}: ${m.text}" for m in a.messages], "\n")
+        .State => "view: ${a.view}\nexpressions: ${listed(a.faces)}\nmotions: ${listed(a.motions)}\n\n${a.persona}"
+        _ => ""
+    }
+}
+
+test "command lines become orders" {
+    assert parse(["say", "Halo", "Darling", "--expr", "Joy"])? == .Say { text: "Halo Darling", face: "Joy", motion: "" }
+    assert parse(["view", "full"])? == .View { full: true }
+    assert parse(["wait"])? == .Wait { seconds: 30 }
+    assert (try parse(["wait", "x"])) is .Err(_)
+    assert (try parse(["dance"])) is .Err(_)
+}
+
+pub fn print(text: str) needs { std.sys.Stdio } { std.sys.Stdio.write_out("$text\n") ?? () }

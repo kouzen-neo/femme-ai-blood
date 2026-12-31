@@ -1,0 +1,3 @@
+The model format reader and the deformation math are ported to Blood from
+Katashiro (https://github.com/koshizuow/yorishiro), a fork of Ayagami.
+Both are MIT or Apache-2.0; see COPYRIGHT, LICENSE-MIT and LICENSE-APACHE.

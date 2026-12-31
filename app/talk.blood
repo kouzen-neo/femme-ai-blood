@@ -1,0 +1,261 @@
+namespace femme
+
+/// How long a face stays after the last word.
+const FACE_NS: u64 = 8_000_000_000
+/// Femme gets sleepy when nobody has said anything for this long.
+const SLEEPY_NS: u64 = 180_000_000_000
+const SLEEPY: str = "Sleepy"
+/// How long an agent counts as connected after its last order.
+const AGENT_NS: u64 = 60_000_000_000
+/// How many lines of the conversation the chat server gets.
+const CONTEXT: u64 = 40
+
+/// What comes back from the chat server.
+pub enum Part { Text { text: str }, Done, Failed { text: str } }
+
+/// Sends each job to the chat server until `jobs` closes.
+pub fn work(server: chat_api.Server, jobs: std.sync.Channel<Vec<chat_api.Message>>, parts: std.sync.Channel<Part>) needs { http.Client } {
+    while (try jobs.recv()) is .Ok(messages) {
+        let done = try chat_api.stream(server, messages) { t => parts.try_send(.Text { text: t.clone() }) is .Ok(_) }
+        let _ = parts.try_send(match done { .Ok(_) => .Done, .Err(e) => .Failed { text: e.text.clone() } })
+    }
+}
+
+priv struct Waiter { from: u64, until: u64 }
+
+/// Who talks with whom: the person, the chat server and agents.
+pub struct Talk {
+    persona: str
+    faces: Vec<str>
+    motions: Vec<str>
+    tags: Vec<str>
+    has_api: bool
+    speech: Speech = Speech { whole: true }
+    /// The last line of the log is still being spoken.
+    speaking: bool = false
+    /// The chat server owes a reply.
+    asked: bool = false
+    /// The current speech comes from the chat server and may still grow.
+    streaming: bool = false
+    waiters: Vec<Waiter> = []
+    /// Messages no agent has read yet.
+    unread: Vec<str> = []
+    agent_seen: u64 = 0
+    /// An agent has read a message and hasn't answered.
+    agent_asked: bool = false
+    trouble: str = ""
+    face_until: u64 = 0
+    voice: f32 = 0.0
+    /// When someone last said something.
+    active_at: u64 = 0
+    dozing: bool = false
+}
+
+pub fn Talk.new(actor: live2d.Actor, persona: str, has_api: bool) -> Talk {
+    let faces: Vec<str> = [e.name.clone() for e in actor.expressions]
+    let motions: Vec<str> = []
+    for m in actor.motions { if !motions.contains(m.name) { motions.push(m.name.clone()) } }
+    let tags = faces.clone()
+    for m in motions { tags.push(m.clone()) }
+    Talk { persona: persona.clone(), faces, motions, tags, has_api }
+}
+
+/// The person wrote something. A waiting agent answers first, then the chat server.
+pub fn Talk.hear(mut t: Talk, mut s: State, text: str, mut d: door.Door, jobs: std.sync.Channel<Vec<chat_api.Message>>, now: u64) needs { std.sys.Net } {
+    t.finish(mut s, now)
+    s.log.push(Line { who: .You, text: text.clone(), raw: text.clone() })
+    s.log_end = -1.0
+    t.active_at = now
+    t.trouble = ""
+    while t.waiters.len() > 0 {
+        let w = t.waiters.remove(0) ?? break
+        if d.answer(w.from, std.json.encode(Answer { messages: [Said { who: "You", text: text.clone() }] })) {
+            t.agent_seen = now
+            t.agent_asked = true
+            return
+        }
+    }
+    if !t.has_api {
+        t.unread.push(text.clone())
+        return
+    }
+    let messages: Vec<chat_api.Message> = [chat_api.Message { role: "system", content: "${t.persona}\n\n${tag_rules(t.faces, t.motions)}" }]
+    let from = if s.log.len() > CONTEXT { s.log.len() - CONTEXT } else { 0 }
+    for i in from..s.log.len() {
+        messages.push(chat_api.Message { role: match s.log[i].who { .You => "user", .Femme => "assistant" }, content: s.log[i].raw.clone() })
+    }
+    t.asked = jobs.try_send(move messages) is .Ok(_)
+}
+
+/// Shows the rest of the current speech at once.
+priv fn Talk.finish(mut t: Talk, mut s: State, now: u64) {
+    if !t.speaking { return }
+    t.speaking = false
+    t.streaming = false
+    t.face_until = now + FACE_NS
+    let i = s.log.len() - 1
+    s.log[i].raw = t.speech.raw.clone()
+    s.log[i].text = plain(t.speech.raw, t.tags)
+}
+
+priv fn Talk.start(mut t: Talk, mut s: State, raw: str, whole: bool, now: u64) {
+    t.finish(mut s, now)
+    t.speech = Speech { raw: raw.clone(), whole }
+    t.speaking = true
+    s.log.push(Line { who: .Femme, text: "" })
+}
+
+/// A piece from the chat server.
+pub fn Talk.take(mut t: Talk, mut s: State, part: Part, now: u64) {
+    match part {
+        .Text { text } => {
+            if t.streaming {
+                t.speech.raw.push(text)
+            } else {
+                t.start(mut s, text, false, now)
+                t.streaming = true
+            }
+        }
+        .Done => {
+            t.asked = false
+            t.streaming = false
+            t.speech.whole = true
+        }
+        .Failed { text } => {
+            t.asked = false
+            t.streaming = false
+            t.speech.whole = true
+            t.trouble = text.clone()
+        }
+    }
+}
+
+priv fn Talk.wear(mut t: Talk, mut actor: live2d.Actor, tag: str) -> bool {
+    if actor.expression(tag) is .Some(i) {
+        actor.wear(.Some(i))
+        t.face_until = 0
+        return true
+    }
+    if actor.motion(tag) is .Some(i) {
+        actor.play(i)
+        return true
+    }
+    false
+}
+
+/// The known name for what an agent wrote, whatever its capitals.
+priv fn known(names: Vec<str>, name: str) -> Option<str> {
+    for n in names { if n.lower() == name.trim().lower() { return .Some(n.clone()) } }
+    .None
+}
+
+/// Does what an agent asks, and answers.
+pub fn Talk.obey(mut t: Talk, mut s: State, mut actor: live2d.Actor, heard: door.Heard, mut d: door.Door, now: u64) needs { std.sys.Net } {
+    t.agent_seen = now
+    let order = std.json.decode<Order>(heard.line) catch {
+        e => {
+            let _ = d.answer(heard.from, std.json.encode(refusal("unknown order: ${e.format()}")))
+            return
+        }
+    }
+    if order is .Wait { seconds } && t.unread.len() == 0 {
+        t.waiters.push(Waiter { from: heard.from, until: now + std.num.min(seconds, 3600) * 1_000_000_000 })
+        return
+    }
+    let _ = d.answer(heard.from, std.json.encode(t.do_now(mut s, mut actor, order, now)))
+}
+
+priv fn Talk.do_now(mut t: Talk, mut s: State, mut actor: live2d.Actor, order: Order, now: u64) -> Answer {
+    match order {
+        .Say { text, face, motion } => {
+            if t.asked { return refusal("Femme is answering already") }
+            if text.trim() == "" { return refusal("the text is empty") }
+            let raw = text.trim().clone()
+            for (names, name, kind) in [(t.motions.clone(), motion.clone(), "motion"), (t.faces.clone(), face.clone(), "expression")] {
+                if name == "" { continue }
+                if known(names, name) is .Some(n) { raw = "[$n] $raw" } else { return refusal("no $kind named $name; there are ${listed(names)}") }
+            }
+            t.agent_asked = false
+            t.start(mut s, raw, true, now)
+            Answer {}
+        }
+        .Face { name } => {
+            if name.trim() == "" || name.trim().lower() == "neutral" {
+                actor.wear(.None)
+                return Answer {}
+            }
+            let n = known(t.faces, name) ?? return refusal("no expression named $name; there are ${listed(t.faces)}")
+            let _ = t.wear(mut actor, n)
+            Answer {}
+        }
+        .Motion { name } => {
+            let n = known(t.motions, name) ?? return refusal("no motion named $name; there are ${listed(t.motions)}")
+            if actor.motion(n) is .Some(i) { actor.play(i) }
+            Answer {}
+        }
+        .View { full } => {
+            s.full_body = full
+            Answer {}
+        }
+        .Wait { seconds: _ } => {
+            t.agent_asked = true
+            let messages: Vec<Said> = [Said { who: "You", text: m.clone() } for m in t.unread]
+            t.unread.clear()
+            Answer { messages }
+        }
+        .History { count } => {
+            let all: Vec<Said> = [Said { who: l.who.clone(), text: plain(l.text, t.tags) } for l in said(s.log)]
+            let from = if all.len() > count { all.len() - count } else { 0 }
+            Answer { messages: all[from..all.len()].to_vec() }
+        }
+        .State => Answer { faces: t.faces.clone(), motions: t.motions.clone(), view: if s.full_body { "full" } else { "close" }, persona: t.persona.clone() }
+    }
+}
+
+/// Speaks for `dt` seconds and keeps the status up to date. `true` when a line was completed.
+pub fn Talk.go_on(mut t: Talk, mut s: State, mut actor: live2d.Actor, mut d: door.Door, dt: f32, now: u64) -> bool needs { std.sys.Net } {
+    let i: u64 = 0
+    while i < t.waiters.len() {
+        if now < t.waiters[i].until && d.is_here(t.waiters[i].from) {
+            i += 1
+            continue
+        }
+        let w = t.waiters.remove(i) ?? break
+        let _ = d.answer(w.from, std.json.encode(Answer {}))
+    }
+    if t.speaking || t.active_at == 0 { t.active_at = now }
+    if t.dozing != (now - t.active_at > SLEEPY_NS) {
+        t.dozing = !t.dozing
+        actor.wear(if t.dozing { actor.expression(SLEEPY) } else { .None })
+    }
+    let done = false
+    let open: f32 = 0.0
+    if t.speaking {
+        for tag in t.speech.step(dt, t.tags) { let _ = t.wear(mut actor, tag) }
+        open = t.speech.mouth
+        let last = s.log.len() - 1
+        if s.log[last].text.len() != t.speech.shown.len() {
+            s.log[last].text = t.speech.shown.clone()
+        }
+        if t.speech.is_over() {
+            t.finish(mut s, now)
+            done = true
+        }
+    }
+    t.voice += (open - t.voice) * (1.0 - std.f32.exp(-18.0 * dt))
+    actor.voice = t.voice
+    if t.face_until > 0 && now > t.face_until {
+        t.face_until = 0
+        actor.wear(.None)
+    }
+    s.status = if t.trouble != "" {
+        "AI gagal: ${t.trouble}"
+    } else if (t.asked || t.agent_asked) && !t.speaking {
+        "Femme mengetik…"
+    } else if !t.has_api && t.waiters.len() == 0 && (t.agent_seen == 0 || now - t.agent_seen > AGENT_NS) {
+        "Agent tidak terhubung"
+    } else {
+        ""
+    }
+    done
+}
