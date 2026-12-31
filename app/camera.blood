@@ -1,0 +1,142 @@
+/// Where Femme stands in the picture. Everything is kept in her own units, so that a window of another size shows the same.
+namespace femme
+
+/// The model's edges when it stands still, in model units.
+@derive(Copy)
+pub struct Extent { left: f32, right: f32, top: f32, bottom: f32 }
+
+pub fn Extent.height(e: Extent) -> f32 { e.top - e.bottom }
+
+/// What the person changed about the view.
+@derive(Copy, Eq, std.Json)
+pub struct Camera {
+    full_body: bool = false
+    /// One over the zoom.
+    reach: f32 = 1.0
+    /// How far the middle of the picture moved, in heights of the model, y up.
+    x: f32 = 0.0
+    y: f32 = 0.0
+}
+
+/// Close up shows this share of the height, from the top.
+const CLOSE_UP: f32 = 0.4
+/// The smallest and largest she gets, against her whole body filling the picture.
+const SMALLEST: f32 = 0.4
+const LARGEST: f32 = 8.0
+/// How much of the picture she fills at least, on each axis.
+const KEPT_IN: f32 = 0.2
+
+/// The picture before the person changed anything: its scale and its middle.
+@derive(Copy)
+priv struct Stand { scale: f32, x: f32, y: f32 }
+
+/// `near` runs from 0, the whole body, to 1, close up.
+priv fn stand(e: Extent, near: f32, w: f32, h: f32) -> Stand {
+    let tall = e.height() * (1.08 - (1.08 - CLOSE_UP) * near)
+    let width = (e.right - e.left) * 1.08
+    let wide = width + (std.f32.min(width, e.height() * CLOSE_UP * 0.8) - width) * near
+    let scale = std.f32.max(std.f32.min(h / tall, w / wide), 0.001)
+    // close up holds on to the top of the head, the whole body stands in the middle
+    let (middle, held) = ((e.top + e.bottom) / 2.0, e.top + e.height() * 0.04 - h / 2.0 / scale)
+    Stand { scale, x: (e.left + e.right) / 2.0, y: middle + (held - middle) * near }
+}
+
+pub fn Camera.near(c: Camera) -> f32 { if c.full_body { 0.0 } else { 1.0 } }
+
+pub fn Camera.view(c: Camera, near: f32, e: Extent, w: f32, h: f32) -> live2d_gpu.View {
+    let b = stand(e, near, w, h)
+    let scale = b.scale / c.reach
+    live2d_gpu.View { scale, x: w / 2.0 - (b.x + c.x * e.height()) * scale, y: h / 2.0 + (b.y + c.y * e.height()) * scale }
+}
+
+/// The camera, or the usual one when the numbers make no sense.
+pub fn Camera.sane(c: Camera) -> Camera {
+    if std.f32.is_finite(c.reach) && std.f32.is_finite(c.x) && std.f32.is_finite(c.y) && c.reach > 0.0 { c } else { Camera { full_body: c.full_body } }
+}
+
+/// Keeps her size in bounds and enough of her in the picture.
+pub fn Camera.settle(mut c: Camera, e: Extent, w: f32, h: f32) {
+    let b = stand(e, c.near(), w, h)
+    let whole = stand(e, 0.0, w, h).scale
+    c.reach = std.f32.clamp(c.reach, b.scale / (whole * LARGEST), b.scale / (whole * SMALLEST))
+    let scale = b.scale / c.reach
+    c.x = (inside(b.x + c.x * e.height(), e.left, e.right, w / scale) - b.x) / e.height()
+    c.y = (inside(b.y + c.y * e.height(), e.bottom, e.top, h / scale) - b.y) / e.height()
+}
+
+/// The nearest middle at which a picture `seen` wide still shows enough of `low..high`.
+priv fn inside(middle: f32, low: f32, high: f32, seen: f32) -> f32 {
+    let kept = std.f32.min(seen * KEPT_IN, (high - low) / 2.0)
+    std.f32.clamp(middle, low + kept - seen / 2.0, high - kept + seen / 2.0)
+}
+
+/// Moves her by points on the screen.
+pub fn Camera.drag(mut c: Camera, dx: f32, dy: f32, e: Extent, w: f32, h: f32) {
+    let scale = stand(e, c.near(), w, h).scale / c.reach
+    c.x -= dx / scale / e.height()
+    c.y += dy / scale / e.height()
+    c.settle(e, w, h)
+}
+
+/// Makes her `times` as large around a point of the picture, which stays where it is.
+pub fn Camera.zoom(mut c: Camera, times: f32, x: f32, y: f32, e: Extent, w: f32, h: f32) {
+    let b = stand(e, c.near(), w, h)
+    let whole = stand(e, 0.0, w, h).scale
+    let before = c.reach
+    c.reach = std.f32.clamp(before / times, b.scale / (whole * LARGEST), b.scale / (whole * SMALLEST))
+    let gone = (before - c.reach) / b.scale / e.height()
+    c.x += (x - w / 2.0) * gone
+    c.y -= (y - h / 2.0) * gone
+    c.settle(e, w, h)
+}
+
+/// Goes a share of the way to `to`. The point under the pointer stays put on the way.
+pub fn Camera.approach(mut c: Camera, to: Camera, share: f32) {
+    c.full_body = to.full_body
+    c.reach += (to.reach - c.reach) * share
+    c.x += (to.x - c.x) * share
+    c.y += (to.y - c.y) * share
+}
+
+const BODY: Extent = Extent { left: -0.3, right: 0.3, top: 1.0, bottom: -1.0 }
+
+priv fn close_to(a: f32, b: f32) -> bool { std.f32.abs(a - b) < 0.5 }
+
+test "zooming keeps the point under the pointer" {
+    let c = Camera { full_body: true }
+    let before = c.view(0.0, BODY, 600.0, 700.0)
+    let to = c
+    to.zoom(2.0, 350.0, 200.0, BODY, 600.0, 700.0)
+    for share in [0.3f32, 1.0] {
+        c.approach(to, share)
+        let v = c.view(0.0, BODY, 600.0, 700.0)
+        assert close_to((350.0 - v.x) / v.scale * 300.0, (350.0 - before.x) / before.scale * 300.0)
+        assert close_to((v.y - 200.0) / v.scale * 300.0, (before.y - 200.0) / before.scale * 300.0)
+    }
+    assert close_to(c.view(0.0, BODY, 600.0, 700.0).scale, before.scale * 2.0)
+}
+
+test "dragging follows the pointer and never loses her" {
+    let c = Camera { full_body: true }
+    let before = c.view(0.0, BODY, 600.0, 700.0)
+    c.drag(40.0, -25.0, BODY, 600.0, 700.0)
+    let v = c.view(0.0, BODY, 600.0, 700.0)
+    assert close_to(v.x - before.x, 40.0) && close_to(v.y - before.y, -25.0)
+    c.drag(9000.0, 9000.0, BODY, 600.0, 700.0)
+    let far = c.view(0.0, BODY, 600.0, 700.0)
+    assert far.x + BODY.left * far.scale < 600.0 && far.y - BODY.top * far.scale < 700.0
+}
+
+test "the whole body fits every window" {
+    for size in [(300.0f32, 900.0f32), (900.0, 300.0), (200.0, 200.0)] {
+        let (w, h) = size
+        let v = Camera {}.view(0.0, BODY, w, h)
+        assert v.x + BODY.left * v.scale >= 0.0 && v.x + BODY.right * v.scale <= w
+        assert v.y - BODY.top * v.scale >= 0.0 && v.y - BODY.bottom * v.scale <= h
+    }
+}
+
+test "a damaged camera is put right" {
+    let c = Camera { reach: -3.0, x: std.f32.INFINITY }
+    assert c.sane() == Camera {}
+}

@@ -18,7 +18,20 @@ pub enum Msg {
     Typed { text: str }
     Send
     View
+    /// Femme is dragged; the pointer went this far since the press.
+    Held { dx: f32, dy: f32 }
+    LetGo
+    Zoom { times: f32, x: f32, y: f32 }
+    /// Back to where she stands by herself.
+    Recenter
     Tick
+}
+
+/// A change to the view, in points of the stage; the main loop takes it.
+@derive(Copy)
+pub enum Gesture {
+    Drag { dx: f32, dy: f32 }
+    Zoom { times: f32, x: f32, y: f32 }
 }
 
 pub struct State {
@@ -26,7 +39,11 @@ pub struct State {
     draft: str = ""
     /// What to say next; the main loop takes it.
     outbox: Vec<str> = []
-    full_body: bool = false
+    camera: Camera = Camera {}
+    gestures: Vec<Gesture> = []
+    /// How far the running drag has gone.
+    held_x: f32 = 0.0
+    held_y: f32 = 0.0
     status: str = ""
     picture: ui.ImageId = ui.ImageId.none()
     /// The window, in points.
@@ -54,7 +71,10 @@ pub fn places(w: f32, h: f32) -> Places {
     }
 }
 
-pub fn on(mut s: State, move msg: Msg, mut _cmds: ui.Cmds<Msg>) {
+/// The message field, where typing goes again after anything else was clicked.
+priv fn entry() -> ui.Id { ui.Id.root().child("root").child("chat").child("entry").child("text") }
+
+pub fn on(mut s: State, move msg: Msg, mut cmds: ui.Cmds<Msg>) {
     match move msg {
         .Typed { text } => s.draft = move text
         .Send => {
@@ -63,8 +83,24 @@ pub fn on(mut s: State, move msg: Msg, mut _cmds: ui.Cmds<Msg>) {
                 s.outbox.push(move text)
                 s.draft = ""
             }
+            cmds.focus(entry())
         }
-        .View => s.full_body = !s.full_body
+        .View => {
+            s.camera = Camera { full_body: !s.camera.full_body }
+            cmds.focus(entry())
+        }
+        .Held { dx, dy } => {
+            s.gestures.push(.Drag { dx: dx - s.held_x, dy: dy - s.held_y })
+            s.held_x = dx
+            s.held_y = dy
+        }
+        .LetGo => {
+            s.held_x = 0.0
+            s.held_y = 0.0
+            cmds.focus(entry())
+        }
+        .Zoom { times, x, y } => s.gestures.push(.Zoom { times, x, y })
+        .Recenter => s.camera = Camera { full_body: s.camera.full_body }
         .Tick => {}
     }
 }

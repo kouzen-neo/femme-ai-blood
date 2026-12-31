@@ -3,38 +3,25 @@ namespace femme
 
 priv fn drawing(e: vulkan.Error) -> live2d_load.Problem { live2d_load.Problem { text: e.text() } }
 
-/// The model's height and center when it stands still, in model units.
-@derive(Copy)
-priv struct Extent { top: f32, bottom: f32, center: f32 }
-
 priv fn extent(rig: live2d.Rig) -> Extent {
-    let e = Extent { top: -std.f32.INFINITY, bottom: std.f32.INFINITY, center: 0.0 }
-    let (left, right) = (std.f32.INFINITY, -std.f32.INFINITY)
+    let far = std.f32.INFINITY
+    let e = Extent { left: far, right: -far, top: -far, bottom: far }
     for m in rig.order {
         let i = m.to_u64()
         if !rig.looks[i].visible || rig.looks[i].opacity <= 0.0 { continue }
         let at = rig.vertex_start[i].to_u64()
         for v in at..at + rig.moc.mesh_vertices[i].to_u64() {
-            left = std.f32.min(left, rig.vertices[v * 2])
-            right = std.f32.max(right, rig.vertices[v * 2])
+            e.left = std.f32.min(e.left, rig.vertices[v * 2])
+            e.right = std.f32.max(e.right, rig.vertices[v * 2])
             e.top = std.f32.max(e.top, rig.vertices[v * 2 + 1])
             e.bottom = std.f32.min(e.bottom, rig.vertices[v * 2 + 1])
         }
     }
-    e.center = (left + right) / 2.0
     e
 }
 
-/// Close up shows this share of the height, from the top.
-const CLOSE_UP: f32 = 0.4
-
-/// `near` runs from 0, the whole body, to 1, close up.
-priv fn view_at(e: Extent, near: f32, w: f32, h: f32) -> live2d_gpu.View {
-    let height = (e.top - e.bottom) * (1.08 - (1.08 - CLOSE_UP) * near)
-    let scale = h / height
-    let head_room = (e.top - e.bottom) * 0.04
-    live2d_gpu.View { scale, x: w / 2.0 - e.center * scale, y: (e.top + head_room) * scale }
-}
+/// A place kept on disk once the person has let go for this long.
+const KEEP_NS: u64 = 1_000_000_000
 
 /// Breaks the lines whose text or room changed.
 priv fn rewrap(mut log: Vec<Line>, room: f32, win: ui.Window) needs { ui.WindowHost } {
@@ -80,12 +67,15 @@ pub fn show(settings: Settings, persona: str, f: Places.Files, jobs: std.sync.Ch
     let d = door.Door.open(f.door) catch { e => fail live2d_load.Problem { text: "${f.door}: ${e.text()}" } }
     defer d.close()
     let talk = Talk.new(actor, persona, settings.has_api())
-    let s = State { fps: settings.fps }
+    let s = State { fps: settings.fps, camera: read_camera(f) }
     for l in read_history(f)? { s.log.push(Line { who: if l.who == "Femme" { .Femme } else { .You }, text: plain(l.text, talk.tags), raw: l.text.clone() }) }
     let r = ui.app.Runner.open<ui.app.Main, Msg>()
     defer r.close()
     let picture = Vec.filled(0, 0u8)
-    let near: f32 = 1.0
+    let shown = s.camera
+    let near = shown.near()
+    let kept = s.camera
+    let moved_at: u64 = 0
     let last = std.sys.Clock.now()
     while r.next(mut s, shell, { _w, s, mut v => draw(s, mut v) }, { mut s, move m, mut c => on(mut s, move m, mut c) }) {
         let info = r.window(ui.app.Main {}) ?? continue
@@ -106,18 +96,39 @@ pub fn show(settings: Settings, persona: str, f: Places.Files, jobs: std.sync.Ch
         for heard in d.poll() { talk.obey(mut s, mut actor, heard, mut d, now) }
         if talk.go_on(mut s, mut actor, mut d, dt, now) { let _ = write_history(f, said(s.log)) }
         actor.update(dt)
-        near += ((if s.full_body { 0.0 } else { 1.0 }) - near) * (1.0 - std.f32.exp(-7.0 * dt))
         let p = places(s.w, s.h)
+        let before = s.camera
+        for g in s.gestures {
+            match g {
+                .Drag { dx, dy } => {
+                    s.camera.drag(dx, dy, size, p.stage_w, p.stage_h)
+                    // the hand leads, nothing lags behind it
+                    shown.drag(dx, dy, size, p.stage_w, p.stage_h)
+                }
+                .Zoom { times, x, y } => s.camera.zoom(times, x, y, size, p.stage_w, p.stage_h)
+            }
+        }
+        s.gestures.clear()
+        if s.camera != before { moved_at = now }
+        if s.camera != kept && now - moved_at > KEEP_NS {
+            kept = s.camera
+            let _ = write_camera(f, kept)
+        }
+        near += (s.camera.near() - near) * (1.0 - std.f32.exp(-7.0 * dt))
+        shown.approach(s.camera, 1.0 - std.f32.exp(-14.0 * dt))
+        let seen = shown
+        seen.settle(size, p.stage_w, p.stage_h)
         let (w, h) = ((p.stage_w * info.scale).to_u32(), (p.stage_h * info.scale).to_u32())
         if w == 0 || h == 0 { continue }
         let bytes = w.to_u64() * h.to_u64() * 4
         if picture.len() != bytes { picture = Vec.filled(bytes, 0u8) }
         let back: [f32; 4] = [(BACK >> 16).to_f32() / 255.0, (BACK >> 8 & 255).to_f32() / 255.0, (BACK & 255).to_f32() / 255.0, 1.0]
-        painter.paint(actor.rig, w, h, view_at(size, near, w.to_f32(), h.to_f32()), back, mut picture) catch { e => fail drawing(e) }
+        painter.paint(actor.rig, w, h, seen.view(near, size, w.to_f32(), h.to_f32()), back, mut picture) catch { e => fail drawing(e) }
         let _ = r.with_window(ui.app.Main {}) { mut win =>
             s.picture = win.replace_image(s.picture, picture, w.to_u64(), h.to_u64())
             rewrap(mut s.log, p.chat_w - PAD * 2.0, win)
         }
         follow(mut r, mut s, r.now_ns())
     }
+    if s.camera != kept { let _ = write_camera(f, s.camera) }
 }

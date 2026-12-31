@@ -23,10 +23,12 @@ Start `femme` once; it writes `~/.config/femme/settings.json`. Fill in:
 
 `~/.config/femme/persona.md` says who she is and when she makes which face.
 
+Drag Femme to move her, turn the wheel over her to zoom, and double-click her to put her back. She keeps her place when the window changes size and when it opens again.
+
 ## Steer her from outside
 
 ```sh
-femme say "Halo, Darling" --expr Joy --motion Hello
+femme say "Halo, Darling" --expr SoftSmile --motion Hello
 femme expr Smirk
 femme view full
 femme wait 60        # prints the next message written to her
