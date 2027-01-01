@@ -65,8 +65,8 @@ priv fn made(bytes: [u8]) -> femme_core.Part {
     match move (try femme_core.photo(bytes)) { .Ok(p) => .Photo { photo: move p }, .Err(e) => .NoPhoto { text: "Not sent: ${e.text}" } }
 }
 
-/// Does each errand for a picture until `errands` closes.
-pub fn fetch(errands: std.sync.Channel<femme_core.Errand>, parts: std.sync.Channel<femme_core.Part>) needs { std.sys.Process, std.sys.Fs } {
+/// Does each errand for a picture or an agent until `errands` closes.
+pub fn fetch(errands: std.sync.Channel<femme_core.Errand>, parts: std.sync.Channel<femme_core.Part>, w: Here) needs { std.sys.Process, std.sys.Fs } {
     while (try errands.recv()) is .Ok(errand) {
         match errand {
             .Picture => match choose() {
@@ -76,6 +76,7 @@ pub fn fetch(errands: std.sync.Channel<femme_core.Errand>, parts: std.sync.Chann
                 .None => { let _ = parts.try_send(.NoPhoto { text: "Install zenity to choose a file, or paste a picture with Ctrl+V." }) }
             }
             .Paste => if copied() is .Some(bytes) { let _ = parts.try_send(made(bytes)) }
+            .Agent { agent, what } => { let _ = parts.try_send(w.set_up(agent, what)) }
             .Copy { .. } => {}
         }
     }

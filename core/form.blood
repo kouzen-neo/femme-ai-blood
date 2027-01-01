@@ -2,9 +2,9 @@
 namespace femme_core
 
 @derive(Copy, Eq)
-pub enum Tab { Ai, Femme, Display, Sound, Memory }
+pub enum Tab { Ai, Agents, Femme, Display, Sound, Memory }
 
-const TABS: [(Tab, str); 5] = [(.Ai, "AI"), (.Femme, "Femme"), (.Display, "Display"), (.Sound, "Sound"), (.Memory, "Memory")]
+const TABS: [(Tab, str); 6] = [(.Ai, "AI"), (.Agents, "Agents"), (.Femme, "Femme"), (.Display, "Display"), (.Sound, "Sound"), (.Memory, "Memory")]
 
 fn Tab.name(t: Tab) -> str {
     for (tab, name) in TABS { if tab == t { return name.clone() } }
@@ -31,9 +31,17 @@ pub struct Form {
     /// What Femme remembers, each broken to fit `width`.
     notes: Vec<Vec<str>> = []
     said_lines: Vec<str> = []
+    /// Empty until the computer was looked at.
+    agents: Vec<Standing> = []
+    /// What starts Femme for an agent.
+    program: str = ""
+    setting_up: bool = false
+    agents_said: str = ""
+    agents_lines: Vec<str> = []
     priv width: f32 = 0.0
     priv wrapped: Vec<str> = []
     priv wrapped_said: str = ""
+    priv wrapped_agents: str = ""
 }
 
 /// How many models are listed at once.
@@ -54,6 +62,12 @@ pub fn Form.wait(mut f: Form, text: str) {
 
 /// What the chat server had to say to the settings.
 pub fn Form.take(mut f: Form, part: Part) {
+    if part is .Agents { standing, program, said } {
+        f.agents = standing.clone()
+        f.program = program.clone()
+        f.agents_said = said.clone()
+        f.setting_up = false
+    }
     if part is .Models { .. } || part is .Tested || part is .Refused { .. } {
         f.busy = false
         // another provider was chosen in the meantime
@@ -102,6 +116,10 @@ pub fn Form.wrap_notes(mut f: Form, notes: Vec<str>, p: Places, measure: |str, f
         f.wrapped_said = f.said.clone()
         f.said_lines = wrap(f.said, width) { t => measure(t, SMALL) }
     }
+    if width != f.width || f.wrapped_agents != f.agents_said {
+        f.wrapped_agents = f.agents_said.clone()
+        f.agents_lines = wrap(f.agents_said, width) { t => measure(t, SMALL) }
+    }
     f.width = width
 }
 
@@ -144,11 +162,12 @@ fn form(s: State, f: Form, p: Places, mut v: ui.View<Msg>) {
             v.button_styled("save", "Save", k.go, .Save)
         }
         v.row("tabs", ui.Box { w: .Fill, h: .Hug, gap: 2.0 }) { mut v =>
-            for (tab, name) in TABS { v.button_styled(name, name, if tab == f.tab { k.here } else { k.tab }, .Tab { tab }) }
+            for (tab, name) in TABS { if tab != .Agents || !s.touch_screen { v.button_styled(name, name, if tab == f.tab { k.here } else { k.tab }, .Tab { tab }) } }
         }
         v.scroll(f.tab.name(), ui.Box { w: .Fill, h: .Fill, gap: 8.0, style: v.style(ui.Style { fade_enter: true }) }) { mut v =>
             match f.tab {
                 .Ai => ai_tab(s, f, k, mut v)
+                .Agents => agents_tab(f, k, mut v)
                 .Femme => femme_tab(f, k, mut v)
                 .Display => {
                     choices(f, .TextSize, "Text size", k, mut v)
@@ -215,6 +234,31 @@ priv fn ai_tab(s: State, f: Form, k: Inks, mut v: ui.View<Msg>) {
     if fit.len() > LISTED { v.text("more", "and ${fit.len() - LISTED} more", k.label) }
     choices(f, .Context, "Messages she reads each time", k, mut v)
     choices(f, .Summary, "Summarize older messages", k, mut v)
+}
+
+/// Sets up agents that speak as Femme. Each change is made at once, not with Save.
+priv fn agents_tab(f: Form, k: Inks, mut v: ui.View<Msg>) {
+    v.text("about", "An agent can speak as Femme, also without an API key.", k.label)
+    for n in 0..f.agents.len() {
+        let a = f.agents[n]
+        v.row_ix(n, ui.Box { w: .Fill, h: .Hug, pad: ui.Insets.xy(0.0, 4.0), gap: 8.0, align: .Center }) { mut v =>
+            v.col("who", ui.Box { w: .Fill, h: .Hug, gap: 2.0 }) { mut v =>
+                v.text("name", a.agent.name(), k.body)
+                v.text("standing", if a.elsewhere { "Starts another copy of Femme" } else if a.added { "Added" } else if a.found { "Not added" } else { "Not found on this computer" }, k.label)
+            }
+            if a.elsewhere && a.found { v.button_styled("update", "Update", k.quiet, .Agent { agent: a.agent, what: .Add }) }
+            if a.added { v.button_styled("remove", "Remove", k.quiet, .Agent { agent: a.agent, what: .Remove }) } else if a.found { v.button_styled("add", "Add", k.quiet, .Agent { agent: a.agent, what: .Add }) }
+        }
+    }
+    v.col("agents_said", ui.Box { w: .Fill, h: .Hug, gap: 2.0 }) { mut v =>
+        for n in 0..f.agents_lines.len() { v.col_ix(n, ui.Box { h: .Hug }) { mut v => v.text("line", f.agents_lines[n], k.label) } }
+    }
+    if f.program == "" { return }
+    v.text("other", "Any other agent", k.label)
+    v.row("copies", ui.Box { w: .Fill, h: .Hug, pad: ui.Insets.xy(0.0, 4.0), gap: 8.0 }) { mut v =>
+        v.button_styled("prompt", "Copy setup prompt", k.quiet, .CopySetup { json: false })
+        v.button_styled("json", "Copy JSON", k.quiet, .CopySetup { json: true })
+    }
 }
 
 priv fn femme_tab(f: Form, k: Inks, mut v: ui.View<Msg>) {

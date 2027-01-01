@@ -1,0 +1,127 @@
+name: Build
+
+# Checks and builds every push and pull request. A tag such as v0.1.1 is released with the files.
+on:
+  push:
+    branches: [main]
+    tags: ["v*"]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: build-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  test:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    env:
+      BLOOD_CC: clang-20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Install the tools
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -qq clang-20 lld-20 $(cat linux/old-system.txt) >/dev/null
+          .github/tools.sh blood wgpu
+      - run: blood check
+      - run: blood test
+
+  linux:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Install the tools
+        env:
+          RUNTIME: ${{ runner.temp }}/runtime
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -qq clang-20 lld-20 patchelf squashfs-tools $(cat linux/old-system.txt) >/dev/null
+          .github/tools.sh blood wgpu runtime
+      - name: Get the older system
+        run: sudo linux/old-root.sh "$RUNNER_TEMP/old"
+      - name: Build the AppImage and the tar.gz
+        run: |
+          mkdir out
+          sudo env "PATH=$PATH" "HOME=$HOME" BLOOD_CC=clang-20 "OLD_ROOT=$RUNNER_TEMP/old" "RUNTIME=$RUNNER_TEMP/runtime" linux/build.sh out
+      - name: Start both once
+        run: |
+          tar -xzf out/*.tar.gz -C "$RUNNER_TEMP"
+          "$RUNNER_TEMP/femme-x86_64/femme" help
+          APPIMAGE_EXTRACT_AND_RUN=1 out/*.AppImage help
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: linux
+          path: out/*
+          if-no-files-found: error
+
+  android:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          # the number of commits is the version code
+          fetch-depth: 0
+      - name: Install the tools
+        run: |
+          .github/tools.sh blood
+          yes | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --install 'ndk;28.2.13676358' 'build-tools;36.0.0' 'platforms;android-36' >/dev/null
+      - name: Build the app for arm64-v8a
+        env:
+          # empty in a pull request from a fork; the app is then unsigned
+          KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE }}
+          KEYSTORE_PASS: ${{ secrets.ANDROID_KEYSTORE_PASS }}
+          LINEAGE_BASE64: ${{ secrets.ANDROID_LINEAGE }}
+        run: |
+          export ANDROID_NDK_HOME="$ANDROID_HOME/ndk/28.2.13676358" ANDROID_BUILD_TOOLS="$ANDROID_HOME/build-tools/36.0.0" ANDROID_JAR="$ANDROID_HOME/platforms/android-36/android.jar"
+          version=$(grep -om1 '^## [0-9.]*' CHANGELOG.md | cut -c4-)
+          end=-unsigned
+          if [ -n "$KEYSTORE_BASE64" ]; then
+              umask 077
+              keys=$(mktemp -d)
+              trap 'rm -rf "$keys"' EXIT
+              base64 -d <<< "$KEYSTORE_BASE64" > "$keys/key"
+              printf '%s\n' "$KEYSTORE_PASS" > "$keys/pass"
+              export KEYSTORE="$keys/key" KEYSTORE_PASS_FILE="$keys/pass"
+              if [ -n "$LINEAGE_BASE64" ]; then base64 -d <<< "$LINEAGE_BASE64" > "$keys/lineage"; export LINEAGE="$keys/lineage"; fi
+              end=
+          fi
+          mkdir -p out
+          phone/build.sh "out/Femme-$version-arm64-v8a$end.apk"
+          if [ -z "$end" ]; then "$ANDROID_BUILD_TOOLS/apksigner" verify --min-sdk-version 28 out/*.apk; fi
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: android
+          path: out/*
+          if-no-files-found: error
+
+  release:
+    if: startsWith(github.ref, 'refs/tags/v')
+    needs: [test, linux, android]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          path: out
+          merge-multiple: true
+      - name: Release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: .github/release.sh out

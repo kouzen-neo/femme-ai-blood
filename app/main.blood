@@ -60,10 +60,11 @@ priv fn open_window(f: femme_core.Places.Files, given: str) needs { std.sys.Env,
     defer std.sync.Channel.release(move errands)
     let music = std.sync.Channel.unbounded<u32>()
     defer std.sync.Channel.release(move music)
+    let place = here()
     scope {
         let worker = fork { femme_core.work(jobs, parts) }
         let band = fork { play_music(music, settings.femme) }
-        let fetcher = fork { fetch(errands, parts) }
+        let fetcher = fork { fetch(errands, parts, place) }
         let shown = try show(settings, f, jobs, parts, errands, music, server)
         std.sync.Channel.close(errands)
         std.sync.Channel.close(jobs)

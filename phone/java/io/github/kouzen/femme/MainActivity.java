@@ -34,13 +34,28 @@ public final class MainActivity extends Activity {
     private static final int OUT_OF_SIGHT = 1, IN_SIGHT = 2, CHOSEN = 3;
     private static final int PICK = 1, COPY = 2, SIDE = 1600;
     private static boolean loaded;
-    private BloodView view;
+    private BloodView view; // none until there is a model
+    private FirstStart first;
 
     @Override protected void onCreate(Bundle state) {
         super.onCreate(state);
+        try {
+            unpack("Femme", new File(getFilesDir(), "Femme"));
+        } catch (IOException e) {
+            throw new IllegalStateException(e);
+        }
+        if (Model.isIn(getFilesDir())) {
+            show();
+        } else {
+            first = new FirstStart(this, () -> { show(); comeBack(); });
+            setContentView(first);
+        }
+    }
+
+    private void show() {
+        first = null;
         File files = getFilesDir();
         try {
-            unpack("Femme", new File(files, "Femme"));
             Os.setenv("HOME", files.getPath(), true);
             Os.setenv("FEMME_MODEL", new File(files, "Femme/Femme.model3.json").getPath(), true);
             if (!loaded) System.loadLibrary("femme");
@@ -50,7 +65,7 @@ public final class MainActivity extends Activity {
             new Thread(() -> work(ears), "chat").start();
             new Thread(() -> play(band), "music").start();
             new Thread(() -> run(legs), "errands").start();
-        } catch (IOException | ErrnoException e) {
+        } catch (ErrnoException e) {
             throw new IllegalStateException(e);
         }
         view = new BloodView(this);
@@ -60,13 +75,22 @@ public final class MainActivity extends Activity {
 
     @Override protected void onStart() {
         super.onStart();
+        if (view != null) comeBack();
+    }
+
+    private void comeBack() {
         view.postEvent(IN_SIGHT, null);
         view.requestFrame();
     }
 
     @Override protected void onStop() {
-        view.postEvent(OUT_OF_SIGHT, null);
+        if (view != null) view.postEvent(OUT_OF_SIGHT, null);
         super.onStop();
+    }
+
+    @Override protected void onDestroy() {
+        if (first != null) first.stop();
+        super.onDestroy();
     }
 
     private void run(long line) {
@@ -118,8 +142,9 @@ public final class MainActivity extends Activity {
         }
     }
 
-    /** Copies a folder of the package once for each version of the app. */
+    /** Copies a folder of the package once for each version of the app. An app without it leaves what is there. */
     private void unpack(String from, File to) throws IOException {
+        if (getAssets().list(from).length == 0) return;
         long version = new File(getApplicationInfo().sourceDir).lastModified();
         File done = new File(getFilesDir(), "unpacked");
         if (done.exists() && done.lastModified() == version) return;

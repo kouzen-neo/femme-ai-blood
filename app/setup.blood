@@ -1,9 +1,12 @@
 /// The window of the first start: asks where the model is.
 namespace femme
 
-struct Setup { path: str = "", trouble: str = "", browse: bool = false, done: bool = false }
+struct Setup { path: str = "", trouble: str = "", browse: bool = false, download: bool = false, stop: bool = false, way: Option<(u64, u64)> = .None, done: bool = false }
 
-priv fn ask_shell(s: Setup, mut sh: ui.app.Shell<u32, femme_core.Ask>) { if !s.done { sh.window(0, "Femme", 560.0, 250.0) } }
+priv fn ask_shell(s: Setup, mut sh: ui.app.Shell<u32, femme_core.Ask>) {
+    if !s.done { sh.window(0, "Femme", 560.0, 250.0) }
+    if s.way is .Some(_) { sh.every("look", std.time.millis(200), .Look) }
+}
 
 /// The model in a folder or in the folders below it, or the file itself.
 fn model_in(path: str, deep: u32) -> Option<str> needs { std.sys.Fs } {
@@ -21,10 +24,14 @@ pub fn ask_model() -> Option<str> needs { ui.WindowHost, std.sys.Fs, std.sys.Pro
     let found: Option<str> = .None
     let r = ui.app.Runner.open<u32, femme_core.Ask>()
     defer r.close()
-    while r.next(mut s, ask_shell, { _w, s, mut v => femme_core.setup(s.path, s.trouble, mut v) }, { mut s, move m, mut _c => match m {
+    let model = Download.new()
+    while r.next(mut s, ask_shell, { _w, s, mut v => femme_core.setup(s.path, s.trouble, s.way, mut v) }, { mut s, move m, mut _c => match m {
         .Path { text } => s.path = text.clone()
         .Browse => s.browse = true
-        .Open => s.trouble = "?"
+        .Open => if s.way is .None { s.trouble = "?" }
+        .Download => s.download = true
+        .Stop => s.stop = true
+        .Look => {}
     } }) {
         if s.browse {
             s.browse = false
@@ -34,6 +41,31 @@ pub fn ask_model() -> Option<str> needs { ui.WindowHost, std.sys.Fs, std.sys.Pro
                     s.trouble = "?"
                 }
                 .None => s.trouble = "Install zenity or kdialog to browse, or type the path."
+            }
+        }
+        if s.download {
+            s.download = false
+            s.trouble = ""
+            if model.start() { s.way = .Some(model.way()) } else { s.trouble = "Install curl to download the model." }
+        }
+        if s.stop {
+            s.stop = false
+            s.way = .None
+            model.stop()
+        }
+        if s.way is .Some(_) {
+            s.way = .Some(model.way())
+            match model.look() {
+                .Waiting => {}
+                .Here => {
+                    s.way = .None
+                    s.path = model.folder.clone()
+                    s.trouble = "?"
+                }
+                .Failed => {
+                    s.way = .None
+                    s.trouble = "The download broke off. Try again to go on from there."
+                }
             }
         }
         if s.trouble == "?" {
@@ -46,5 +78,8 @@ pub fn ask_model() -> Option<str> needs { ui.WindowHost, std.sys.Fs, std.sys.Pro
         }
         r.invalidate(0)
     }
+    model.stop()
+    let Download { child, .. } = move model
+    for c in move child { std.sys.IoChild.abort(move c) }
     found
 }

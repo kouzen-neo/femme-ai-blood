@@ -1,0 +1,170 @@
+/// Adds Femme to the agents on this computer, and takes her out again.
+///
+/// Claude Code, OpenCode and Codex have commands of their own for it. Antigravity has a
+/// file, in which only Femme's entry is changed, and so is OpenCode's to take her out.
+namespace femme
+
+const OUTPUT_MOST: u64 = 4_000_000
+
+/// What the agents' folders and programs are found by. Read once, since only one thread may ask the environment.
+struct Here { home: str, config: str, codex: str, path: str, own: str }
+
+fn here() -> Here needs { std.sys.Env, std.sys.Process, Wire } {
+    let home = std.sys.Env.var_non_empty("HOME") ?? "."
+    Here {
+        config: std.sys.Env.var_non_empty("XDG_CONFIG_HOME") ?? "$home/.config"
+        codex: std.sys.Env.var_non_empty("CODEX_HOME") ?? "$home/.codex"
+        path: std.sys.Env.var_non_empty("PATH") ?? "/usr/bin"
+        // the script or the AppImage around this program knows where its libraries are
+        own: std.sys.Env.var_non_empty("FEMME_COMMAND") ?? real("/proc/${Wire.getpid()}/exe")
+        home
+    }
+}
+
+/// The file itself where `path` is a link.
+priv fn real(path: str) -> str needs { std.sys.Process } {
+    let c = std.sys.command("readlink")
+    c.args = ["-f", path.clone()]
+    let out = (try std.sys.run_bytes(c, OUTPUT_MOST)).ok() ?? return path.clone()
+    let found = (std.text.from_utf8_lossy(out.stdout)).trim_end().clone()
+    if found == "" { path.clone() } else { found }
+}
+
+/// Where programs are. One started from a menu doesn't get the PATH of a terminal.
+priv fn Here.places(w: Here) -> Vec<str> needs { std.sys.Fs } {
+    let all: Vec<str> = [p.clone() for p in w.path.split(":") if p != ""]
+    let h = w.home.clone()
+    for p in ["/usr/local/bin", "/usr/bin", "$h/.local/bin", "$h/.bun/bin", "$h/.opencode/bin", "$h/.cargo/bin", "$h/.npm-global/bin", "$h/.volta/bin"] { all.push(p.clone()) }
+    // nvm keeps a folder for each version of Node
+    let node = "$h/.nvm/versions/node"
+    for e in (try std.sys.Fs.list(node)).ok() ?? [] { all.push("$node/${e.name}/bin") }
+    all
+}
+
+priv fn Here.tool(w: Here, name: str) -> Option<str> needs { std.sys.Fs } {
+    for p in w.places() { if std.sys.Fs.exists("$p/$name") ?? false { return .Some("$p/$name") } }
+    .None
+}
+
+/// Runs an agent's own command. Its text comes back when it failed.
+priv fn Here.ask(w: Here, tool_path: str, args: Vec<str>) -> Option<str> needs { std.sys.Fs, std.sys.Process } {
+    // without the libraries that only Femme needs, and with the `node` that may lie next to it
+    let c = std.sys.command("env")
+    c.args = ["-u", "LD_LIBRARY_PATH", "PATH=${std.path.parent(tool_path) ?? "."}:${std.text.join(w.places(), ":")}", tool_path.clone()]
+    for a in args { c.args.push(a.clone()) }
+    let out = (try std.sys.run_bytes(c, OUTPUT_MOST)).ok() ?? return .Some("it could not be started")
+    if out.status == .Code(0) { return .None }
+    for text in [out.stderr.clone(), out.stdout.clone()] {
+        let said = (std.text.from_utf8_lossy(text)).trim().clone()
+        if said != "" { return .Some(said.split("\n")[0].clone()) }
+    }
+    .Some("it stopped without a reason")
+}
+
+priv fn Here.file_of(w: Here, a: femme_core.Agent) -> str needs { std.sys.Fs } {
+    match a {
+        .ClaudeCode => "${w.home}/.claude.json"
+        .OpenCode => {
+            for name in ["opencode.jsonc", "opencode.json", "config.json"] { if std.sys.Fs.exists("${w.config}/opencode/$name") ?? false { return "${w.config}/opencode/$name" } }
+            "${w.config}/opencode/opencode.json"
+        }
+        .Codex => "${w.codex}/config.toml"
+        .Antigravity => "${w.home}/.gemini/config/mcp_config.json"
+    }
+}
+
+/// The program that the agent starts as Femme; empty when it can't be told, `.None` when she isn't there.
+priv fn Here.configured(w: Here, a: femme_core.Agent) -> Option<str> needs { std.sys.Fs } {
+    let text = (try std.sys.Fs.read_text(w.file_of(a))).ok() ?? return .None
+    if a == .Codex { return in_toml(text) }
+    let v = match (try std.json.decode<std.json.Value>(text)) {
+        .Ok(v) => v.clone()
+        // OpenCode allows comments
+        .Err(_) => return if text.contains("\"${femme_core.SERVER}\"") { .Some("") } else { .None }
+    }
+    let servers = v.get(if a == .OpenCode { "mcp" } else { "mcpServers" }) ?? return .None
+    let entry = servers.get(femme_core.SERVER) ?? match (try servers.get("servers")) { .Ok(s) => s.get(femme_core.SERVER) ?? return .None, .Err(_) => return .None }
+    .Some(femme_core.program_in(entry) ?? "")
+}
+
+/// The command in Codex's `[mcp_servers.femme]`.
+fn in_toml(text: str) -> Option<str> {
+    let here = false
+    for line in text.split("\n") {
+        let t = line.trim()
+        if t.starts_with("[") {
+            if here { return .Some("") }
+            here = t.replace("\"", "").starts_with("[mcp_servers.${femme_core.SERVER}]")
+        } else if here && t.starts_with("command") {
+            let parts = t.split("\"")
+            return .Some(if parts.len() > 1 { parts[1].clone() } else { "" })
+        }
+    }
+    if here { .Some("") } else { .None }
+}
+
+test "Femme is found in Codex's file" {
+    assert in_toml("[a]\ncommand = \"x\"\n[mcp_servers.femme]\ncommand = \"/opt/femme\"\nargs = [\"mcp\"]\n") == .Some("/opt/femme")
+    assert in_toml("[mcp_servers.other]\ncommand = \"x\"\n") is .None
+}
+
+priv fn Here.standings(w: Here) -> Vec<femme_core.Standing> needs { std.sys.Fs } {
+    let out: Vec<femme_core.Standing> = []
+    for (agent, _, name) in femme_core.AGENTS {
+        let there = w.configured(agent)
+        let found = w.tool(name) is .Some(_) || (agent == .Antigravity && (std.sys.Fs.exists(std.path.parent(w.file_of(agent)) ?? "") ?? false))
+        out.push(femme_core.Standing { agent, found, added: there is .Some(_), elsewhere: if there is .Some(p) { p != "" && p != w.own } else { false } })
+    }
+    out
+}
+
+/// Changes Femme's entry in the file of Antigravity or OpenCode.
+priv fn Here.edit(w: Here, a: femme_core.Agent, own: Option<str>) -> Option<str> needs { std.sys.Fs, std.sys.Process } {
+    let path = w.file_of(a)
+    let file = real(path)
+    let text = if std.sys.Fs.exists(file) ?? false { (try std.sys.Fs.read_text(file)).ok() ?? return .Some("$path can't be read") } else { "" }
+    if text.trim() == "" { text = "{}" }
+    let v = (try std.json.decode<std.json.Value>(text)).ok() ?? return .Some("$path is not plain JSON, so it is left alone")
+    let changed = (if a == .OpenCode { femme_core.without_server(v) } else { femme_core.with_server(v, own) }) ?? return .Some("$path holds something else, so it is left alone")
+    if (try std.sys.Fs.make_dir_all(std.path.parent(file) ?? ".")) is .Err(_) { return .Some("$path can't be written") }
+    if (try std.sys.Fs.write(file, std.bytes.of_str("${std.json.encode_pretty(changed)}\n"))) is .Err(_) { .Some("$path can't be written") } else { .None }
+}
+
+priv fn Here.change(w: Here, a: femme_core.Agent, add: bool) -> Option<str> needs { std.sys.Fs, std.sys.Process } {
+    if a == .Antigravity { return w.edit(a, if add { .Some(w.own.clone()) } else { .None }) }
+    let name = femme_core.SERVER
+    let path = ""
+    for (agent, _, command) in femme_core.AGENTS { if agent == a { path = w.tool(command) ?? return .Some("its command `$command` was not found") } }
+    let scope: Vec<str> = if a == .ClaudeCode { ["--scope", "user"] } else { [] }
+    if a == .OpenCode {
+        if !add { return w.edit(a, .None) }
+        // version 1 always adds for the user and doesn't know --global
+        if w.ask(path, ["mcp", "add", "--global", name.clone(), "--", w.own.clone(), "mcp"]) is .Some(_) || w.configured(a) is .None {
+            if w.ask(path, ["mcp", "add", name.clone(), "--", w.own.clone(), "mcp"]) is .Some(why) { return .Some(why) }
+        }
+        return if w.configured(a) is .None { .Some("it did not take her. Use the prompt below") } else { .None }
+    }
+    // an older entry may start a copy that is gone
+    if !add || w.configured(a) is .Some(_) {
+        let all: Vec<str> = ["mcp", "remove", name.clone()]
+        for s in scope { all.push(s.clone()) }
+        let why = w.ask(path, all)
+        if !add { return why }
+    }
+    let all: Vec<str> = ["mcp", "add"]
+    for s in scope { all.push(s.clone()) }
+    for s in [name.clone(), "--", w.own.clone(), "mcp"] { all.push(s.clone()) }
+    w.ask(path, all)
+}
+
+/// Does what the settings ask for and says how things stand then.
+fn Here.set_up(w: Here, a: femme_core.Agent, what: femme_core.Setup) -> femme_core.Part needs { std.sys.Fs, std.sys.Process } {
+    let said = match what {
+        .Look => ""
+        _ => match w.change(a, what == .Add) {
+            .Some(why) => "${a.name()}: $why."
+            .None => if what == .Add { "Added to ${a.name()}. Restart it to use her." } else { "Removed from ${a.name()}." }
+        }
+    }
+    .Agents { standing: w.standings(), program: w.own.clone(), said }
+}

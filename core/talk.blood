@@ -44,6 +44,8 @@ pub enum Part {
     Refused { text: str }
     Photo { photo: Photo }
     NoPhoto { text: str }
+    /// How things stand with the agents, and how the last change went.
+    Agents { standing: Vec<Standing>, program: str, said: str }
 }
 
 /// Does each job until `jobs` closes.

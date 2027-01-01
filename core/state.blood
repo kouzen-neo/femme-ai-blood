@@ -52,6 +52,9 @@ pub enum Msg {
     Settings
     Leave
     Tab { tab: Tab }
+    Agent { agent: Agent, what: Setup }
+    /// Copies the setup for an agent, as a prompt or as JSON.
+    CopySetup { json: bool }
     Setting { what: Choice, at: u64 }
     Provider { name: str }
     Url { text: str }
@@ -79,7 +82,7 @@ pub enum Wish { Save, Models, Test, Keep, Clear, Stop, Again }
 
 /// What only the window or the phone can do.
 @derive(Eq)
-pub enum Errand { Picture, Paste, Copy { text: str } }
+pub enum Errand { Picture, Paste, Copy { text: str }, Agent { agent: Agent, what: Setup } }
 
 /// A message on its way, with at most one picture.
 pub struct Out { text: str, photos: Vec<Photo> = [] }
@@ -285,7 +288,17 @@ pub fn on(mut s: State, move msg: Msg, mut cmds: ui.Cmds<Msg>) {
         .Tab { tab } => {
             s.form.tab = tab
             s.form.sure = false
+            if tab == .Agents { s.errands.push(.Agent { agent: .ClaudeCode, what: .Look }) }
             cmds.focus(ui.Id.none())
+        }
+        .Agent { agent, what } => if !s.form.setting_up {
+            s.form.setting_up = true
+            s.form.agents_said = "One moment…"
+            s.errands.push(.Agent { agent, what })
+        }
+        .CopySetup { json } => {
+            s.errands.push(.Copy { text: if json { setup_json(s.form.program) } else { setup_prompt(s.form.program) } })
+            s.form.agents_said = if json { "Copied. Merge it into the agent's MCP file." } else { "Copied. Paste it into your agent." }
         }
         .Setting { what, at } => s.form.set.pick(what, at)
         .Name { text } => s.form.set.character.name = move text

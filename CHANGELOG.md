@@ -2,6 +2,23 @@
 
 All notable changes to Femme, newest first.
 
+## 0.1.1 (2027-01-01)
+
+### First start
+- **Femme downloads her model herself**: 8 MB, once. The download can be stopped and goes on where it was. A folder that
+  has the model can still be chosen.
+
+### Agents
+- **Settings > Agents** adds Femme to Claude Code, OpenCode, Codex and Antigravity with one click and takes her out
+  again. It also shows when an agent starts an older copy of her, and gives a setup prompt and JSON for other agents.
+
+### Android
+- **The app is part of the download**, for Android 9 or newer on arm64-v8a. It fetches the model at its first start.
+
+### Other
+- A new icon.
+- The code is under the Apache License 2.0. The packages carry the licenses of the libraries that come along.
+
 ## 0.1.0 (2027-01-01)
 
 First release, for Linux. The app for Android is in the repository and is built with the model inside, so it isn't

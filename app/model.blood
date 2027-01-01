@@ -1,0 +1,71 @@
+/// Downloads the model when there is none on this computer.
+namespace femme
+
+const MODEL: str = "https://github.com/Notko-dump/femme-dump/releases/download/model-v1/femme-model.tar.gz"
+const SHA256: str = "e64e2524446113944844cfaf1c4df40d7f960170984c5412a27069f9599f287f"
+const BYTES: u64 = 7748668
+/// What has arrived; it stays after a break, and the next try goes on from there.
+const PART: str = "part.tar.gz"
+/// Opens `$1` in this folder only when it is the file it should be.
+const OPEN: str = "echo \"$$2  $$1\" | sha256sum -c - && tar -xzf \"$$1\""
+
+enum Arrived { Waiting, Here, Failed }
+
+struct Download {
+    folder: str
+    /// The program at work, one at most.
+    child: Vec<std.sys.IoChild> = []
+    opening: bool = false
+}
+
+fn Download.new() -> Download needs { std.sys.Env } {
+    let home = std.sys.Env.var_non_empty("HOME") ?? "."
+    Download { folder: "${std.sys.Env.var_non_empty("XDG_DATA_HOME") ?? "$home/.local/share"}/femme/model" }
+}
+
+fn Download.part(d: Download) -> str { "${d.folder}/$PART" }
+
+/// How much is there, out of how much.
+fn Download.way(d: Download) -> (u64, u64) needs { std.sys.Fs } {
+    let got = match (try std.sys.Fs.lstat(d.part())) { .Ok(s) => s.len, .Err(_) => 0 }
+    (std.num.min(got, BYTES), BYTES)
+}
+
+priv fn Download.run(mut d: Download, program: str, args: Vec<str>) -> bool needs { std.sys.Process } {
+    let c = std.sys.command(program)
+    c.args = args.clone()
+    c.cwd = d.folder.clone()
+    match move (try std.sys.spawn_io(c, std.sys.SpawnOptions.piped())) {
+        .Ok(child) => {
+            d.child.push(move child)
+            true
+        }
+        .Err(_) => false
+    }
+}
+
+fn Download.start(mut d: Download) -> bool needs { std.sys.Process, std.sys.Fs, std.sys.Env } {
+    if (try std.sys.Fs.make_dir_all(d.folder)) is .Err(_) { return false }
+    let (got, all) = d.way()
+    d.opening = got == all
+    if d.opening { return d.run("sh", ["-c", OPEN, "femme", PART, SHA256]) }
+    let from = std.sys.Env.var_non_empty("FEMME_MODEL_URL") ?? MODEL
+    d.run("curl", ["-fsSL", "-C", "-", "--connect-timeout", "20", "--speed-limit", "1", "--speed-time", "30", "-o", PART, from])
+}
+
+fn Download.stop(mut d: Download) needs { std.sys.Process } {
+    while move (try d.child.pop()) is .Ok(c) { std.sys.IoChild.abort(move c) }
+}
+
+/// Goes on to the next step when one is done.
+fn Download.look(mut d: Download) -> Arrived needs { std.sys.Process, std.sys.Fs, std.sys.Env } {
+    if d.child.len() == 0 { return .Failed }
+    let ended = d.child[0].try_wait() catch { _ => .Some(.Code(1)) }
+    let .Some(how) = ended else { return .Waiting }
+    d.stop()
+    let (got, all) = d.way()
+    if how == .Code(0) && !d.opening && got == all { return if d.start() { .Waiting } else { .Failed } }
+    // a whole file is of no more use once it was opened, nor when it is a wrong one
+    if got == all { std.sys.Fs.remove(d.part()) ?? () }
+    if how == .Code(0) && d.opening { .Here } else { .Failed }
+}

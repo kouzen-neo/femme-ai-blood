@@ -146,7 +146,7 @@ priv fn Phone.run_errands(mut p: Phone) needs { std.sys.Env, std.sys.Fs } {
                 if (try std.sys.Fs.write(own_file(COPIED), std.bytes.of_str(text))) is .Err(_) { continue }
                 COPY
             }
-            .Paste => continue
+            .Paste | .Agent { .. } => continue
         }
         std.sync.Shared.with(p.line.wires) { w => { let _ = w.errands.try_send(what) } }
     }

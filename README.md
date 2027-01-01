@@ -1,96 +1,73 @@
-# femme-ai-blood
+<div align="center">
+  <img src="linux/femme.svg" width="112" alt="Femme's icon" />
+  <h1>Femme</h1>
+  <p>A Live2D character who lives on your desktop and chats with you.</p>
+  <p>
+    <a href="https://github.com/kouzen-neo/femme-ai-blood/releases/latest"><img src="https://img.shields.io/github/v/release/kouzen-neo/femme-ai-blood?style=for-the-badge&color=e0859c" alt="Latest release"></a>
+    <img src="https://img.shields.io/badge/Linux-x86__64-FCC624.svg?style=for-the-badge&logo=linux&logoColor=black" alt="Linux">
+    <img src="https://img.shields.io/badge/Android-9%2B-3DDC84.svg?style=for-the-badge&logo=android&logoColor=white" alt="Android">
+    <a href="LICENSE"><img src="https://img.shields.io/badge/License-Apache%202.0-6e7681.svg?style=for-the-badge" alt="Apache 2.0"></a>
+  </p>
+</div>
 
-Femme on your desktop and your Android phone: a Live2D character you can chat with. She talks, moves her lips and changes her face with the conversation. Written in [Blood](https://github.com/anomalyco/blood).
+<p align="center"><img src="docs/images/chat.webp" width="900" alt="Femme behind her bar, with a conversation beside her"></p>
 
-The model files are not included.
+Femme moves her lips while she talks, changes her face with the conversation, remembers you and keeps a mood. You choose the AI behind her: Gemini, Anthropic or any server with the OpenAI chat API, also one on your own computer. Or let an agent such as Claude Code speak as her.
 
-## Linux packages
+She is a native program written in [Blood](https://github.com/anomalyco/blood), without a browser inside.
 
-The release has an AppImage, which runs as it is, and a `.tar.gz`, the same as a folder; start `femme` in it. Either adds her to the application menu with `femme menu`, and takes her out with `femme menu remove`.
+## Download
 
-They need an x86_64 processor, glibc 2.34 or newer and a graphics card with a Vulkan driver, so not Alpine. Tried on Ubuntu 22.04 and 24.04, Debian 12 and 13, Fedora 45, Arch, openSUSE Tumbleweed and Rocky Linux 9, each in a container with a software renderer.
+Get the latest version from **[Releases](https://github.com/kouzen-neo/femme-ai-blood/releases/latest)**.
 
-Build them with `linux/build.sh`; the top of the file says what it needs.
-
-## Build
-
-Needs Blood 0.0.28, Clang 19 or newer, Vulkan and `libwgpu_native` v29 (see `pkg/ui/README.md` in Blood).
-
-```sh
-BLOOD_CC=clang blood build femme.main --release -o femme
-```
-
-## Set up
-
-Start `femme`. The first time it asks for the folder with `Femme.model3.json`, and keeps it in `~/.config/femme/settings.json`. The rest is under **Settings** in the window:
-
-- **AI**: the provider is Gemini, Anthropic or OpenAI compatible. Gemini and Anthropic need only an **API key** and a **Model**; any other server with the OpenAI chat API also its **Address**, such as `https://api.example.com/v1`. Each provider keeps its own. "Get models" lists what the server has and "Test" asks it for a word. Leave them empty to let an agent speak for Femme. The key can also come from `FEMME_API_KEY`, which is never saved. Here is also how many messages she reads each time, and whether older ones are kept as a summary; that takes one more request for about every 20 messages.
-- **Femme**: what she calls you, more about her in your words, her character, language, length of answers, and after how much silence she speaks first
-- **Display**: text size, background, time of day in the bar, frames per second, picture quality, and whether she opens as a window or as a companion
-- **Sound**: the music and how loud it is. A `music.wav` (16-bit) in the folder of the model is played over and over; without one she has a quiet loop of her own.
-- **Memory**: her mood, the conversation and what she remembers about you. Clearing the conversation keeps what she remembers.
-
-`~/.config/femme/persona.md` says who she is and when she makes which face; the settings add to it.
-
-## Talk
-
-Send a picture with **+** (needs `zenity` or `kdialog`) or paste one with Ctrl+V (`wl-paste` or `xclip`). The model has to be able to see pictures. The newest one goes along with the next dozen messages, older ones only stay in the window. Pictures are kept in `~/.local/share/femme/pictures` as long as the conversation shows them.
-
-While she answers, **Send** turns into **Stop**. Under her last line are **Copy** and **Try again**; click any other line to copy it.
-
-**Companion** takes her out of the window and puts her on the desktop, over the other windows. Drag her to another place. Turn the wheel to change her size, point at her to write, and double-click her to return to the window.
-
-It works on:
-
-- Wayland with layer-shell, such as Niri, Sway, Hyprland, KDE and COSMIC
-- X11. Tried with GNOME's Mutter, KWin, Xfwm, Openbox, i3, bspwm, dwm and awesome, with and without a compositor.
-- GNOME on Wayland, which has no layer-shell: there Femme uses Xwayland by herself. Without Xwayland she gets a small window.
-
-Without a graphics card, the software renderer of Mesa 23.2 and older leaves her invisible on X11; the window with the chat works.
-
-
-Drag Femme to move her, turn the wheel over her to zoom, and double-click her to put her back. She keeps her place when the window changes size and when it opens again.
-
-She also keeps, in `~/.local/share/femme/heart.json`:
-
-- a mood that lasts for some minutes and shows in her brows, mouth, ears and tail,
-- how drunk she is; half an hour sobers her up,
-- how close you are and up to 40 short facts about you. `femme forget WORDS` drops facts.
-
-Click her head, cheek, ear, horn or tail; what she does depends on her mood, and she knows about it in her next answer. She looks at the pointer and at what you type. She may speak first when you come back or stay silent for a while. The music is made by the program and needs `pacat`, `pw-cat` or `aplay`.
-
-## Steer her from outside
-
-```sh
-femme say "Hello, Darling" --expr SoftSmile --motion Hello
-femme expr Smirk
-femme view full
-femme wait 60        # prints the next message written to her
-femme remember "likes gin"
-femme state          # names of faces and motions, and how she behaves
-```
-
-For an agent, add `femme mcp` as an MCP server, for example `claude mcp add --scope user femme -- /path/to/femme mcp`. Tell it to read `femme_state` first, then to answer each `femme_wait` with `femme_say`. Only programs of the same user on the same computer can reach her.
-
-## Android
-
-Needs the Android NDK r28c, build-tools 36, `android.jar` of platform 36 and a JDK. The model goes into the app, so do not pass the APK on.
-
-```sh
-export ANDROID_NDK_HOME=... ANDROID_BUILD_TOOLS=.../build-tools/36.0.0 ANDROID_JAR=.../android-36/android.jar
-KEYSTORE=femme.jks KEYSTORE_PASS_FILE=pass phone/build.sh MODEL_FOLDER femme.apk
-```
-
-It runs on Android 9 and newer with a 64-bit ARM processor. Drag with one finger, zoom with two. The phone talks to the chat server itself and has its own settings, conversation and memory; the CLI and MCP are only on the desktop.
-
-## Packages
-
-| Package | What it does |
+| File | How to start it |
 | --- | --- |
-| `chat_api` | streaming chat |
-| `door` | commands over a local socket |
-| `core` | Femme herself: scene, conversation, mood, settings and what is on the screen |
-| `app` | the desktop window, the CLI and MCP |
-| `phone` | the Android app |
+| `Femme-<version>-x86_64.AppImage` | Make it executable (`chmod +x`) and open it. If it does not start, install `libfuse2` or add `--appimage-extract-and-run`. |
+| `Femme-<version>-linux-x86_64.tar.gz` | Unpack it and run `femme` in the folder. |
+| `Femme-<version>-arm64-v8a.apk` | Open it on an Android phone and allow the installation. |
 
-Reading, moving and drawing the model is [live2d-blood](https://github.com/kouzen-neo/live2d-blood), fetched at the commit in `package.lock`.
+On Linux it needs a 64-bit Intel or AMD processor, a graphics card with a Vulkan driver, and glibc 2.34 or newer: Ubuntu 22.04, Debian 12, Fedora, Arch, openSUSE Tumbleweed, Rocky Linux 9 or later. Alpine does not work.
+
+On Android it needs version 9 or newer and a 64-bit ARM processor. Agents and the companion are only on Linux.
+
+## Start
+
+1. Open Femme and press **Download**. She fetches her model, 8 MB, once.
+2. Open **Settings > AI**, choose a provider, enter the key and the model, and press **Test**.
+3. Write to her.
+
+No key? On Linux, open **Settings > Agents** instead and add her to Claude Code, OpenCode, Codex or Antigravity, which then speaks as her.
+
+To have her in the application menu, run `./Femme-<version>-x86_64.AppImage menu`.
+
+## What she does
+
+- **Shows how she feels.** Her mood lasts for minutes, drinks make her tipsy, and she grows closer to you.
+- **Remembers you.** She keeps up to 40 short facts from your conversations.
+- **Notices you.** She looks at the pointer and at what you type, reacts to being touched, and may speak first.
+- **Looks at pictures** you send or paste.
+- **Is who you want.** Change her character, language and what she calls you in the settings.
+- **Stays with you** as a companion on the desktop, over the other windows.
+
+<p align="center"><img src="docs/images/companion.webp" width="720" alt="Femme as a companion on the desktop"></p>
+<p align="center"><sub>Companion: drag her anywhere, point at her to write, double-click to go back to the window.</sub></p>
+
+<p align="center"><img src="docs/images/settings.webp" width="720" alt="The settings"></p>
+<p align="center"><sub>Settings: provider, agents, character, display, sound and memory.</sub></p>
+
+## Privacy
+
+Your messages go only to the provider or agent you chose. The conversation, her memory and your key stay on your computer, in files that only you can read.
+
+## More
+
+- [Using Femme](docs/usage.md): settings, companion, music, files
+- [Agents and the command line](docs/agents.md)
+- [Building](docs/building.md)
+- [How it is put together](docs/architecture.md)
+- [Contributing](CONTRIBUTING.md)
+- [Changelog](CHANGELOG.md)
+
+## License
+
+The code is under the [Apache License 2.0](LICENSE). The model is not part of it: it is a Live2D model of Femme Soule from Drunken Goddess Reflux, commissioned by kouzen-neo, and the character belongs to the makers of the game. This is a fan project and not connected with them or with Live2D Inc.

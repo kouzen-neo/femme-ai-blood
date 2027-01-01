@@ -1,0 +1,97 @@
+/// The agents that can speak as Femme over MCP, as the settings show them.
+namespace femme_core
+
+pub const SERVER: str = "femme"
+
+@derive(Copy, Eq)
+pub enum Agent { ClaudeCode, OpenCode, Codex, Antigravity }
+
+pub const AGENTS: [(Agent, str, str); 4] = [(.ClaudeCode, "Claude Code", "claude"), (.OpenCode, "OpenCode", "opencode"), (.Codex, "Codex", "codex"), (.Antigravity, "Antigravity", "agy")]
+
+pub fn Agent.name(a: Agent) -> str {
+    for (agent, name, _) in AGENTS { if agent == a { return name.clone() } }
+    ""
+}
+
+/// How things stand with an agent on this computer.
+pub struct Standing {
+    agent: Agent
+    /// It can be set up here.
+    found: bool = false
+    added: bool = false
+    /// It starts another copy of Femme than this one.
+    elsewhere: bool = false
+}
+
+@derive(Copy, Eq)
+pub enum Setup { Look, Add, Remove }
+
+/// What an agent needs to know to add Femme by itself. `program` is the command that starts her.
+pub fn setup_prompt(program: str) -> str {
+    "Add the Femme MCP server to this agent on this computer, for my user account, so it works in every project.\n\nServer name: $SERVER\nType: local (stdio)\nCommand: $program\nArguments: mcp\n\nUse your own command for adding an MCP server if you have one, else edit your MCP config file. Keep all my other servers and settings. If `$SERVER` is already set up, only correct its command.\nThen tell me how to reload the MCP servers. Once it is connected, call `femme_state` first, then answer each `femme_wait` with `femme_say`."
+}
+
+/// The setup as most agents write it in their file.
+pub fn setup_json(program: str) -> str {
+    std.json.encode_pretty(with_server(std.json.object().finish(), .Some(program.clone())) ?? std.json.object().finish())
+}
+
+/// `v` with the value of `key` replaced, added or, with `.None`, taken out. Everything else stays as it is.
+fn with_key(v: std.json.Value, key: str, value: Option<std.json.Value>) -> Option<std.json.Value> {
+    let .Object { keys, values } = v else { return .None }
+    let out = std.json.object()
+    let done = false
+    for i in 0..keys.len() {
+        if keys[i] != key { out.push(keys[i], values[i]) } else if value is .Some(x) && !done {
+            out.push(key, x)
+            done = true
+        }
+    }
+    if value is .Some(x) && !done { out.push(key, x) }
+    .Some(out.finish())
+}
+
+/// A file with `mcpServers` in which Femme is started by `program`, or with `.None` no longer is. `.None` when the
+/// file holds something else there.
+pub fn with_server(file: std.json.Value, program: Option<str>) -> Option<std.json.Value> {
+    let servers = file.get("mcpServers") ?? std.json.object().finish()
+    let entry: Option<std.json.Value> = .None
+    if program is .Some(p) {
+        let o = std.json.object()
+        o.push("command", .Str { value: p.clone() })
+        o.push("args", std.json.decode<std.json.Value>("[\"mcp\"]") ?? .Null)
+        entry = .Some(o.finish())
+    }
+    let changed = with_key(servers, SERVER, entry) ?? return .None
+    with_key(file, "mcpServers", .Some(changed))
+}
+
+/// OpenCode's file without Femme; its versions keep the servers in two places. `.None` when there are none.
+pub fn without_server(file: std.json.Value) -> Option<std.json.Value> {
+    let mcp = with_key(file.get("mcp") ?? return .None, SERVER, .None) ?? return .None
+    if (try mcp.get("servers")) is .Ok(servers) {
+        if with_key(servers, SERVER, .None) is .Some(rest) { mcp = with_key(mcp, "servers", .Some(rest)) ?? return .None }
+    }
+    with_key(file, "mcp", .Some(mcp))
+}
+
+/// The program that an entry for Femme starts.
+pub fn program_in(entry: std.json.Value) -> Option<str> {
+    match (try entry.get("command")) {
+        .Ok(.Str { value }) => .Some(value.clone())
+        .Ok(.List { items }) => if items.len() > 0 && items[0] is .Str { value } { .Some(value.clone()) } else { .None }
+        _ => .None
+    }
+}
+
+test "only Femme's own entry changes in an agent's file" {
+    let file = std.json.decode<std.json.Value>("{\"mcpServers\":{\"other\":{\"command\":\"x\",\"n\":1.50}},\"theme\":\"dark\"}")?
+    let added = with_server(file, .Some("/opt/my femme")) ?? file.clone()
+    assert program_in(added.get("mcpServers")?.get(SERVER)?) == .Some("/opt/my femme")
+    assert std.json.encode(added).contains("1.50") && std.json.encode(added).contains("\"theme\":\"dark\"")
+    assert with_server(added, .None) == .Some(file)
+    assert with_server(std.json.decode<std.json.Value>("{\"mcpServers\":[]}")?, .Some("x")) is .None
+    let open = std.json.decode<std.json.Value>("{\"mcp\":{\"femme\":{},\"a\":1,\"servers\":{\"femme\":{},\"b\":2}}}")?
+    assert std.json.encode(without_server(open) ?? .Null) == "{\"mcp\":{\"a\":1,\"servers\":{\"b\":2}}}"
+    assert setup_json("/a/b").contains("\"/a/b\"")
+}

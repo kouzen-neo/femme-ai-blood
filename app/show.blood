@@ -181,6 +181,7 @@ pub fn show(settings: femme_core.Settings, f: femme_core.Places.Files, jobs: std
                         _ => { let _ = errands.try_send(.Paste) }
                     }
                     .Picture => { let _ = errands.try_send(.Picture) }
+                    .Agent { agent, what } => { let _ = errands.try_send(.Agent { agent, what }) }
                 }
             }
             if fresh || d.s.form.open { fit(mut d.s, win) }

@@ -30,10 +30,18 @@ if objdump -p "$dir/lib/femme" | grep -q GLIBC_ABI_DT_RELR; then echo "needs GLI
 cp "$wgpu" "$dir/lib/"
 strip "$dir/lib/libwgpu_native.so"
 patchelf --set-rpath '$ORIGIN' "$dir/lib/femme" "$dir/lib/libwgpu_native.so"
-# each in a folder of its own, for a system that lacks it
-for name in $(cat linux/spare.txt); do
+cp -r linux/licenses "$dir/licenses"
+cp LICENSE NOTICE "$dir/"
+# each in a folder of its own, for a system that lacks it, with the license of its package
+while read -r name package; do
     mkdir "$dir/lib/spare/$name"
     cp -L "$OLD_ROOT/usr/lib/x86_64-linux-gnu/$name" "$dir/lib/spare/$name/"
+    cp -L "$OLD_ROOT/usr/share/doc/$package/copyright" "$dir/licenses/$package.txt"
+done < linux/spare.txt
+# the texts that those refer to
+mkdir "$dir/licenses/common"
+for text in $(grep -oh 'common-licenses/[A-Za-z0-9.-]*[A-Za-z0-9]' "$dir/licenses/"*.txt | cut -d/ -f2 | sort -u); do
+    cp -L "$OLD_ROOT/usr/share/common-licenses/$text" "$dir/licenses/common/"
 done
 install -m 755 linux/femme "$dir/femme"
 cp linux/femme.desktop linux/femme.svg "$dir/"

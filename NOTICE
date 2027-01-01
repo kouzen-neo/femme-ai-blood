@@ -1,0 +1,13 @@
+Femme
+Copyright 2026-2027 kouzen-neo
+
+Includes live2d-blood, Copyright (c) 2026-2027 kouzen-neo, whose model reader
+and deformation math are ported from Ayagami and Katashiro, Copyright (c) The
+Ayagami Project Contributors, MIT or Apache-2.0.
+
+The licenses of what the Linux packages bring along are in linux/licenses.
+
+"Live2D" and "Cubism" are trademarks of Live2D Inc. This project is not
+affiliated with Live2D Inc. and contains none of its code.
+Femme Soule is a character of the game Drunken Goddess Reflux. This project is
+not affiliated with its makers.

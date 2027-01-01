@@ -42,4 +42,7 @@ if [ -n "$extra" ]; then
     LD_LIBRARY_PATH=$extra$LD_LIBRARY_PATH
     export LD_LIBRARY_PATH
 fi
+# what an agent has to start
+FEMME_COMMAND=${APPIMAGE:-$here/femme}
+export FEMME_COMMAND
 exec "$here/lib/femme" "$@"
