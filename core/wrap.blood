@@ -1,4 +1,4 @@
-namespace femme
+namespace femme_core
 
 /// Where the character at byte `at` ends.
 priv fn next_char(s: str, at: u64) -> u64 {

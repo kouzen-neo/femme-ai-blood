@@ -1,5 +1,5 @@
 /// Where Femme looks: at the pointer, at what is being typed, at the person, or just around.
-namespace femme
+namespace femme_core
 
 const FOLLOWS_NS: u64 = 4_000_000_000
 const READS_NS: u64 = 1_500_000_000

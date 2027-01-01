@@ -1,4 +1,4 @@
-namespace femme
+namespace femme_core
 
 const BACK: u32 = 0x17151a
 const FIELD: u32 = 0x242128
@@ -20,11 +20,27 @@ pub const BODY_SIZE: f32 = 15.0
 
 pub fn body_font() -> ui.Font { ui.Font.sized(BODY_SIZE, ui.FACE_REGULAR) }
 
+fn quiet_button() -> ui.Style {
+    ui.Style {
+        font: ui.Font.sized(13.0, ui.FACE_REGULAR), color: .Some(ink(MUTED)), hover_color: .Some(ink(TEXT))
+        pad: ui.Insets.xy(12.0, 9.0), radius: 6.0, border: .Some(ink(EDGE)), border_w: 1.0
+    }
+}
+
+fn main_button() -> ui.Style {
+    ui.Style {
+        bg: .Some(ink(ACCENT)), hover_bg: .Some(ui.Color.over_srgb(ink(ACCENT), ink(0xffffff), 0.12)), color: .Some(ink(BACK))
+        radius: 8.0, pad: ui.Insets.xy(16.0, 12.0), font: ui.Font.sized(14.0, ui.FACE_MEDIUM)
+    }
+}
+
+fn field_style() -> ui.Style { ui.Style { bg: .Some(ink(FIELD)), radius: 8.0, pad: ui.Insets.xy(12.0, 10.0), font: body_font() } }
+
 pub fn draw(s: State, mut v: ui.View<Msg>) {
-    let p = places(s.w, s.h)
+    let p = s.places()
     let root = v.style(ui.Style { bg: .Some(ink(BACK)) })
     v.stack("window", ui.Box { w: .Fill, h: .Fill, style: root }) { mut v =>
-        if !s.room.is_none() { v.image("room", ui.Size { w: s.w, h: s.h }, s.room) }
+        if s.settings.bar && !s.room.is_none() && (p.beside || !s.form.open) { v.image("room", ui.Size { w: s.w, h: s.h }, s.room) }
         content(s, p, mut v)
     }
     v.on_input_masked(ui.InputMask.of(.Move).with(.Leave)) { move e => match e.kind {
@@ -35,13 +51,16 @@ pub fn draw(s: State, mut v: ui.View<Msg>) {
 }
 
 priv fn content(s: State, p: Places, mut v: ui.View<Msg>) {
-    if p.beside {
-        v.row("root", ui.Box { w: .Fill, h: .Fill }) { mut v =>
+    let around = ui.Box { w: .Fill, h: .Fill, pad: ui.Insets { left: 0.0, top: s.top, right: 0.0, bottom: s.bottom } }
+    if s.form.open && !p.beside {
+        v.col("root", ui.Box { align: .Center, ..around }) { mut v => form(s, s.form, p, mut v) }
+    } else if p.beside {
+        v.row("root", around) { mut v =>
             stage(s, p, mut v)
-            chat(s, p, mut v)
+            if s.form.open { form(s, s.form, p, mut v) } else { chat(s, p, mut v) }
         }
     } else {
-        v.col("root", ui.Box { w: .Fill, h: .Fill }) { mut v =>
+        v.col("root", around) { mut v =>
             stage(s, p, mut v)
             chat(s, p, mut v)
         }
@@ -58,12 +77,10 @@ priv fn stage(s: State, p: Places, mut v: ui.View<Msg>) {
         } }
         if !s.picture.is_none() { v.image("femme", ui.Size { w: p.stage_w, h: p.stage_h }, s.picture) }
         v.row("tools", ui.Box { w: .Fill, h: .Hug, pad: ui.Insets.all(PAD), gap: 10.0, align: .Center }) { mut v =>
-            let quiet = v.style(ui.Style {
-                font: ui.Font.sized(13.0, ui.FACE_REGULAR), color: .Some(ink(MUTED)), hover_color: .Some(ink(TEXT))
-                pad: ui.Insets.xy(10.0, 6.0), radius: 6.0, border: .Some(ink(EDGE)), border_w: 1.0
-            })
+            let quiet = v.style(quiet_button())
             v.button_styled("view", if s.camera.full_body { "Close up" } else { "Full body" }, quiet, .View)
             v.button_styled("music", if s.music { "Music on" } else { "Music off" }, quiet, .Music)
+            if !s.form.open { v.button_styled("settings", "Settings", quiet, .Settings) }
         }
     }
     v.on_input_masked(ui.InputMask.of(.Wheel).with(.Down)) { move e => match e.kind {
@@ -84,13 +101,10 @@ priv fn chat(s: State, p: Places, mut v: ui.View<Msg>) {
             v.text("status", status, small)
         }
         v.row("entry", ui.Box { w: .Fill, h: .Hug, gap: 10.0, align: .Center }) { mut v =>
-            let box = v.style(ui.Style { bg: .Some(ink(FIELD)), radius: 8.0, pad: ui.Insets.xy(12.0, 10.0), font: body_font() })
+            let box = v.style(field_style())
             v.field("text", "Write a message", s.draft, ui.FieldSpec { h: .Fixed(42.0), style: box }) { move text => Msg.Typed { text: move text } }
             v.on_key(.Enter, ui.Mods {}, .Send)
-            let go = v.style(ui.Style {
-                bg: .Some(ink(ACCENT)), hover_bg: .Some(ui.Color.over_srgb(ink(ACCENT), ink(0xffffff), 0.12)), color: .Some(ink(BACK))
-                radius: 8.0, pad: ui.Insets.xy(16.0, 12.0), font: ui.Font.sized(14.0, ui.FACE_MEDIUM)
-            })
+            let go = v.style(main_button())
             v.button_styled("send", "Send", go, .Send)
         }
     }
@@ -105,4 +119,22 @@ priv fn bubble(l: Line, i: u64, mut v: ui.View<Msg>) {
             for n in 0..l.lines.len() { v.col_ix(n, ui.Box { h: .Hug }) { mut v => v.text("line", l.lines[n], text) } }
         }
     }
+}
+
+impl ui.App<Msg> for State {
+    fn draw(s: State, mut v: ui.View<Msg>) { draw(s, mut v) }
+    fn on(mut s: State, msg: Msg, mut cmds: ui.Cmds<Msg>) { on(mut s, msg.clone(), mut cmds) }
+}
+
+test "the message field and the conversation are where the code looks for them" {
+    let s = State { w: 400.0, h: 800.0 }
+    let w = ui.Scene.open<Msg>(256, 400.0, 800.0)
+    let shell = ui.FakeShell {}
+    let _ = w.step(s, mut shell, ui.OutlineText {})
+    assert w.slab.v.decl.find(entry()) is .Some(_)
+    assert w.slab.v.decl.find(log_id()) is .Some(_)
+    s.form.open = true
+    w.invalidate()
+    let _ = w.step(s, mut shell, ui.OutlineText {})
+    assert w.slab.v.decl.find(form_id("key")) is .Some(_)
 }

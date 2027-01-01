@@ -1,0 +1,191 @@
+/// The phone's window around the scene.
+namespace femme_phone
+
+/// What the activity posts when it leaves the screen and comes back.
+const OUT_OF_SIGHT: i32 = 1
+const IN_SIGHT: i32 = 2
+/// Pixels of one picture at most; the view keeps 16 MB of images.
+const PIXELS: f32 = 1_900_000.0
+
+pub struct Phone {
+    surface: ui.android.Surface<femme_core.Msg>
+    state: femme_core.State
+    /// One, or none when she could not be loaded.
+    scenes: Vec<femme_core.Scene>
+    line: Line
+    editor: ui.android.Editor = ui.android.Editor {}
+    /// The field `editor` stands for.
+    editing: ui.Id = ui.Id.none()
+    asleep: bool = false
+}
+
+pub fn Phone.new(move line: Line) -> Phone needs { vulkan.Driver, std.sys.Env, std.sys.Fs, std.sys.Clock, std.sys.Net, std.sys.Unix } {
+    let state = femme_core.State { touch_screen: true }
+    let scenes: Vec<femme_core.Scene> = []
+    let f = femme_core.files()
+    // no other app may reach in here
+    f.door = ""
+    let opened = try {
+        let settings = femme_core.read_settings(f)?
+        settings.femme = std.sys.Env.var_non_empty("FEMME_MODEL") ?? ""
+        femme_core.Scene.open(settings, f, .None, mut state)?
+    }
+    match move opened {
+        .Ok(scene) => scenes.push(move scene)
+        .Err(e) => state.log.push(femme_core.Line { who: .Femme, text: e.text.clone() })
+    }
+    Phone { surface: ui.android.Surface.new<femme_core.Msg>(1024, .Dark), state: move state, scenes: move scenes, line: move line }
+}
+
+/// Lets go of everything; the other threads stop when their channels close.
+pub fn Phone.close(move p: Phone) needs { vulkan.Driver, std.sys.Fs, std.sys.Clock, std.sys.Net } {
+    let Phone { state, scenes, line, .. } = move p
+    for scene in move scenes { scene.close(mut state) }
+    std.sync.Shared.with(line.wires) { w =>
+        std.sync.Channel.close(w.jobs)
+        std.sync.Channel.close(w.music)
+    }
+    hang_up(move line)
+}
+
+/// A signed number of sixteenths.
+priv fn sixteenths(data: [u8], at: u64) -> f32 {
+    let v = std.bytes.load_u32_le(data, at).to_i64()
+    (if v < 0x8000_0000 { v } else { v - 0x1_0000_0000 }).to_f32() / 16.0
+}
+
+pub fn Phone.event(mut p: Phone, handle: u64, ev: ui.engine.HostEvent, data: [u8]) -> u32 needs { vulkan.Driver, ui.WindowHost, ui.AndroidViewHost, std.sys.Fs, std.sys.Clock, std.sys.Net, std.sys.Unix } {
+    let grabbed = false
+    match ev.kind {
+        ui.android.EV_EDGES => if ui.android.Edges.decode(data) is .Some(e) {
+            let all = e.combined()
+            p.state.top = all.top
+            p.state.bottom = all.bottom
+            p.state.keys = std.f32.max(e.ime.bottom - std.f32.max(e.navigation.bottom, e.cutout.bottom), 0.0)
+            p.surface.inner.window.invalidate()
+        }
+        ui.android.EV_PINCH => p.pinch(ev, data)
+        ui.android.EV_EXTERNAL => p.sleep(ev.a == OUT_OF_SIGHT)
+        ui.android.EV_EDIT => match p.editor.receive_checked(p.editing, ev, data) {
+            .Applied => {
+                p.state.write_field(p.editing, p.editor.value)
+                p.surface.inner.window.invalidate()
+            }
+            .Conflict { .. } | .Ignored => {}
+        }
+        ui.android.EV_SUBMIT => if p.editing == femme_core.entry() { p.tell(.Send) } else if ev.a == 0 { p.surface.inner.window.input(mut p.state, .Focus { id: ui.Id.none() }) }
+        _ => {
+            if ev.kind == ui.engine.EV_RESIZE {
+                p.state.w = ev.a.to_f32() / 16.0
+                p.state.h = ev.b.to_f32() / 16.0
+            }
+            ui.android.route(mut p.surface.inner.window, mut p.state, ev)
+            // on her a finger moves her, in every direction
+            grabbed = ev.kind == ui.engine.EV_DOWN && p.on_stage(ev.a.to_f32() / 16.0, ev.b.to_f32() / 16.0)
+        }
+    }
+    let typing: u32 = 0
+    if ev.kind == ui.engine.EV_TICK { if p.tick(handle) { typing = 1 } } else if !p.editing.is_none() { typing = 1 }
+    p.surface.inner.window.set_frame_rate(.Fixed { hz: p.state.settings.fps.to_f32() })
+    let reply = p.surface.view_requests(handle, typing, false)
+    if !p.asleep {
+        ui.AndroidViewHost.set_wake_delay(handle, 0)
+        reply = reply | ui.android.REQ_WANTS_FRAME
+    }
+    if grabbed { reply = reply | ui.android.REQ_CAPTURE }
+    if p.state.form.open { reply = reply | ui.android.REQ_BACK }
+    reply
+}
+
+priv fn Phone.tell(mut p: Phone, move msg: femme_core.Msg) {
+    let cmds = ui.Cmds.new<femme_core.Msg>()
+    femme_core.on(mut p.state, move msg, mut cmds)
+    p.surface.inner.window.invalidate()
+}
+
+priv fn Phone.on_stage(p: Phone, x: f32, y: f32) -> bool {
+    let at = p.state.places()
+    (!p.state.form.open || at.beside) && x < at.stage_w && y >= at.top && y < at.top + at.stage_h
+}
+
+/// Two fingers zoom and move her.
+priv fn Phone.pinch(mut p: Phone, ev: ui.engine.HostEvent, data: [u8]) {
+    let (x, y) = (ev.a.to_f32() / 16.0, ev.b.to_f32() / 16.0)
+    let times = std.f32.from_bits(ev.mods)
+    if !p.on_stage(x, y) || !std.f32.is_finite(times) || times <= 0.0 { return }
+    if data.len() == 8 { p.state.gestures.push(.Drag { dx: sixteenths(data, 0), dy: sixteenths(data, 4) }) }
+    p.state.gestures.push(.Zoom { times, x, y: y - p.state.top })
+}
+
+/// Out of sight nothing is drawn and the music stops.
+priv fn Phone.sleep(mut p: Phone, asleep: bool) {
+    p.asleep = asleep
+    for i in 0..p.scenes.len() { p.scenes[i].playing = false }
+    if asleep { std.sync.Shared.with(p.line.wires) { w => { let _ = w.music.try_send(false) } } }
+}
+
+/// Keeps Android's own text field in step with the one in focus.
+priv fn Phone.follow_focus(mut p: Phone) {
+    let id = p.surface.inner.window.focused()
+    p.state.typing_in = id
+    let .Some(field) = p.state.read_field(id) else {
+        p.editing = ui.Id.none()
+        return
+    }
+    if id == p.editing && p.editor.value == field.value { return }
+    let end = field.value.len()
+    let last = p.editor.revision
+    p.editor = ui.android.Editor {
+        keyboard: match field.kind { .Message => .Text, .Address => .Link, .Secret => .Password, .Name => .Plain }
+        action: match field.kind { .Message => .Send, .Name => .Done, _ => .Next }
+        placeholder: field.hint.clone(), size: femme_core.BODY_SIZE, rgb: femme_core.TEXT, hint_rgb: femme_core.MUTED, revision: last
+    }
+    p.editor.set(field.value.clone(), end, end)
+    p.editing = id
+}
+
+/// The field in focus as Android's text field takes it; nothing when there is none.
+pub fn Phone.field_bytes(p: Phone) -> Vec<u8> {
+    let bytes: Vec<u8> = []
+    let size = p.editor.write(p.surface, p.editing, mut bytes)
+    bytes = Vec.filled(size, 0u8)
+    let _ = p.editor.write(p.surface, p.editing, mut bytes)
+    bytes
+}
+
+/// One picture. `true` while a field is being typed in.
+priv fn Phone.tick(mut p: Phone, handle: u64) -> bool needs { vulkan.Driver, ui.WindowHost, std.sys.Fs, std.sys.Clock, std.sys.Net, std.sys.Unix } {
+    if p.asleep || p.state.w < 1.0 { return false }
+    p.follow_focus()
+    let slot: [ui.DisplayMetrics; 1] = [ui.DisplayMetrics.zero()]
+    let scale = if ui.WindowHost.window_display(handle, mut slot) == 1 { slot[0].scale } else { 2.0 }
+    let at = p.state.places()
+    scale = std.f32.min(scale, std.f32.sqrt(PIXELS / std.f32.max(at.stage_w * at.stage_h, 1.0)))
+    let now = std.sys.Clock.now()
+    let trouble = ""
+    let line = Line { wires: std.sync.Shared.share(p.line.wires) }
+    for i in 0..p.scenes.len() {
+        let fresh = false
+        let stepped = std.sync.Shared.with(line.wires) { w => try p.scenes[i].step(mut p.state, w.jobs, w.parts, w.music, now, scale) }
+        match stepped { .Ok(f) => { fresh = f }, .Err(e) => { trouble = e.text.clone() } }
+        if fresh {
+            p.state.picture = ui.ImageId { raw: ui.WindowHost.image(handle, p.state.picture.raw.to_u64(), p.scenes[i].picture, p.scenes[i].w.to_u64(), p.scenes[i].h.to_u64()).to_u32() }
+            if p.scenes[i].paint_room(p.state) is .Some((rgba, w, h)) {
+                p.state.room = ui.ImageId { raw: ui.WindowHost.image(handle, p.state.room.raw.to_u64(), rgba, w, h).to_u32() }
+            }
+        }
+        if fresh || p.state.form.open { p.surface.inner.window.invalidate() }
+    }
+    hang_up(move line)
+    if trouble != "" {
+        while move (try p.scenes.pop()) is .Ok(scene) { scene.close(mut p.state) }
+        p.state.log.push(femme_core.Line { who: .Femme, text: move trouble })
+        p.surface.inner.window.invalidate()
+    }
+    femme_core.fit_text(mut p.state) { t, size => ui.WindowHost.measure_text(handle, t, size, 0, "") }
+    let _ = femme_core.follow(mut p.surface.inner.window, mut p.state, p.surface.inner.window.now_ns)
+    p.surface.step(p.state, handle)
+    let over = !p.editing.is_none() && p.surface.overlay(p.editing)
+    p.surface.show(handle)
+    over
+}

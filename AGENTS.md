@@ -9,4 +9,4 @@ Run `blood check` and `blood test` after edits (both auto-sync disk).
 - Never commit Femme's model files, `settings.json` or an API key.
 - `ui` needs Clang 19 or newer and `libwgpu_native` v29: `BLOOD_CC=clang blood build femme.main --release -o femme`.
 - Test the look without a window: `blood build preview.main --release -o preview`, then `./preview Femme.model3.json out.png 700 1000 gpu expr=Joy at=2`.
-- How Femme behaves and when she makes which face is `app/persona.blood`; it is copied to `persona.md` on the first start.
+- How Femme behaves and when she makes which face is `core/persona.blood`; it is copied to `persona.md` on the first start.

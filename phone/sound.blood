@@ -1,0 +1,73 @@
+/// Plays the bar music through Android's own audio library.
+namespace femme_phone
+
+shareable extern service AAudio {
+    fn builder(mut out: u64) -> i32 = "AAudio_createStreamBuilder"
+    fn rate(b: u64, hertz: i32) = "AAudioStreamBuilder_setSampleRate"
+    fn channels(b: u64, count: i32) = "AAudioStreamBuilder_setChannelCount"
+    fn format(b: u64, kind: i32) = "AAudioStreamBuilder_setFormat"
+    fn usage(b: u64, kind: i32) = "AAudioStreamBuilder_setUsage"
+    fn content(b: u64, kind: i32) = "AAudioStreamBuilder_setContentType"
+    fn capacity(b: u64, frames: i32) = "AAudioStreamBuilder_setBufferCapacityInFrames"
+    fn open(b: u64, mut stream: u64) -> i32 = "AAudioStreamBuilder_openStream"
+    fn forget(b: u64) -> i32 = "AAudioStreamBuilder_delete"
+    fn start(s: u64) -> i32 = "AAudioStream_requestStart"
+    fn ahead(s: u64, frames: i32) -> i32 = "AAudioStream_setBufferSizeInFrames"
+    fn write(s: u64, @ptr samples: [u8], frames: i32, timeout_ns: i64) -> i32 = "AAudioStream_write"
+    fn close(s: u64) -> i32 = "AAudioStream_close"
+}
+
+const SIXTEEN_BIT: i32 = 1
+const MEDIA: i32 = 1
+const MUSIC: i32 = 2
+const FRAMES: u64 = 2400
+
+priv fn stream() -> Option<u64> needs { AAudio } {
+    let b: u64 = 0
+    if AAudio.builder(mut b) != 0 { return .None }
+    AAudio.rate(b, femme_core.RATE.to_i32())
+    AAudio.channels(b, 1)
+    AAudio.format(b, SIXTEEN_BIT)
+    AAudio.usage(b, MEDIA)
+    AAudio.content(b, MUSIC)
+    // half a second ahead, so a busy phone does not break the music up
+    AAudio.capacity(b, (femme_core.RATE / 2.0).to_i32())
+    let s: u64 = 0
+    let opened = AAudio.open(b, mut s)
+    let _ = AAudio.forget(b)
+    if opened != 0 { return .None }
+    if AAudio.start(s) != 0 {
+        let _ = AAudio.close(s)
+        return .None
+    }
+    let _ = AAudio.ahead(s, (femme_core.RATE / 2.0).to_i32())
+    .Some(s)
+}
+
+/// Plays while the last word from `switch` was `true`, until it closes.
+pub fn play_music(switch: std.sync.Channel<bool>) needs { AAudio } {
+    let song: Vec<u8> = []
+    let at: u64 = 0
+    while (try switch.recv()) is .Ok(on) {
+        let wanted = on
+        if wanted && song.len() == 0 { song = femme_core.compose() }
+        while wanted {
+            let s = stream() ?? break
+            loop {
+                match switch.try_recv() {
+                    .Ok(on) => { wanted = on }
+                    .Err(.Closed) => { wanted = false }
+                    .Err(.Empty) => {}
+                }
+                if !wanted { break }
+                let end = std.num.min(at + FRAMES * 2, song.len())
+                let wrote = AAudio.write(s, song[at..end], ((end - at) / 2).to_i32(), 1_000_000_000)
+                // headphones were pulled out, or the like: open the new way out
+                if wrote < 0 { break }
+                at += wrote.to_u64() * 2
+                if at >= song.len() { at = 0 }
+            }
+            let _ = AAudio.close(s)
+        }
+    }
+}

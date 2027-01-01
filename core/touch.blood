@@ -1,5 +1,5 @@
 /// Where a click lands on Femme and what she makes of it.
-namespace femme
+namespace femme_core
 
 @derive(Copy, Eq)
 pub enum Spot { Horn, Ear, Head, Face, Tail, Body }

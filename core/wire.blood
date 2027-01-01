@@ -1,4 +1,4 @@
-namespace femme
+namespace femme_core
 
 /// What an agent asks of the running window: one JSON line.
 @derive(std.Json, Eq)

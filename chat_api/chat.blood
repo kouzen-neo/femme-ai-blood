@@ -23,12 +23,33 @@ priv struct Choice { delta: Option<Delta> }
 @derive(std.Json)
 priv struct Chunk { choices: Option<Vec<Choice>>, error: Option<Fault> }
 
-pub fn endpoint(url: str) -> str {
+/// Addresses of this computer or the home network, where servers rarely have a certificate.
+priv fn is_near(host: str) -> bool {
+    for start in ["localhost", "127.", "10.", "192.168.", "[::1]"] { if host.starts_with(start) { return true } }
+    false
+}
+
+/// The address as the other calls need it, whatever part of it was pasted.
+pub fn root(url: str) -> str {
     let base = url.trim()
     let end = base.len()
     while end > 0 && base[..end].ends_with("/") { end -= 1 }
-    if base[..end].ends_with("/chat/completions") { base[..end].clone() } else { "${base[..end]}/chat/completions" }
+    if base[..end].ends_with("/chat/completions") { end -= "/chat/completions".len() }
+    while end > 0 && base[..end].ends_with("/") { end -= 1 }
+    if end == 0 || base[..end].contains("://") { return base[..end].clone() }
+    if is_near(base) { "http://${base[..end]}" } else { "https://${base[..end]}" }
 }
+
+/// The server's name and port.
+pub fn host(url: str) -> str {
+    let whole = root(url)
+    let from = if (try whole.find("://")) is .Ok(at) { at + 3 } else { 0 }
+    let end = from
+    while end < whole.len() && whole.byte(end) != '/' { end += 1 }
+    whole[from..end].lower()
+}
+
+pub fn endpoint(url: str) -> str { "${root(url)}/chat/completions" }
 
 /// The text one stream event adds.
 pub fn piece(data: str) -> str fails { Problem } {
@@ -47,6 +68,52 @@ priv fn complaint(status: u16, body: [u8]) -> str {
         if chunk.error is .Some(e) && e.message != "" { return "$status: ${e.message}" }
     }
     "the server answered $status"
+}
+
+@derive(std.Json)
+priv struct Named { id: str = "" }
+
+@derive(std.Json)
+priv struct Listing { data: Option<Vec<Named>>, error: Option<Fault> }
+
+/// The models a server offers, and the address that answered.
+pub struct Offer { pub url: str, pub models: Vec<str> }
+
+const LISTING_MAX: u64 = 8_388_608
+
+/// Asks which models there are. An address that lacks its `/v1` is put right.
+pub fn offer(server: Server) -> Offer needs { http.Client } fails { Problem } {
+    let base = root(server.url)
+    if base == "" { fail Problem { text: "the address is empty" } }
+    let missing = false
+    for url in [base.clone(), "$base/v1"] {
+        let request = http.ClientRequest.get("$url/models")
+        if server.key != "" {
+            request = (move request).with_bearer(server.key) catch { _ => fail Problem { text: "the API key has characters a header can't hold" } }
+        }
+        let opened = http.Client.open(request) catch { e => fail Problem { text: e.describe() } }
+        let (status, _headers, body) = http.OpenedResponse.into_parts(move opened)
+        defer http.Client.close_body_quiet(move body)
+        let all: Vec<u8> = []
+        loop {
+            let chunk = http.Client.read_body(mut body, 65536) catch { e => fail Problem { text: e.describe() } }
+            all.append_cloned(chunk.data)
+            if chunk.done { break }
+            if all.len() > LISTING_MAX { fail Problem { text: "the list of models is too long" } }
+        }
+        if status == 404 || status == 405 {
+            missing = true
+            continue
+        }
+        if status < 200 || status > 299 { fail Problem { text: complaint(status, all) } }
+        let listing = (try std.json.decode_bytes<Listing>(all)).ok() ?? continue
+        if listing.data is .Some(data) {
+            let models: Vec<str> = [m.id.clone() for m in data if m.id != ""]
+            models.sort()
+            return Offer { url: url.clone(), models: move models }
+        }
+    }
+    fail Problem { text: if missing { "this server has no list of models; type the name" } else { "this address doesn't answer like an OpenAI compatible server" } }
 }
 
 /// Sends the conversation and hands over each piece of the reply. Return `false` from `on` to stop.
@@ -82,6 +149,23 @@ test "the address may end with a slash or the whole path" {
     assert endpoint("http://a/v1") == "http://a/v1/chat/completions"
     assert endpoint(" http://a/v1/ ") == "http://a/v1/chat/completions"
     assert endpoint("http://a/v1/chat/completions") == "http://a/v1/chat/completions"
+}
+
+test "an address without its beginning gets one" {
+    assert root("api.example.com/v1") == "https://api.example.com/v1"
+    assert root("localhost:11434/v1/") == "http://localhost:11434/v1"
+    assert root("192.168.1.5:1234") == "http://192.168.1.5:1234"
+    assert root("  ") == ""
+    assert host("API.example.com/v1") == "api.example.com" && host("http://a:1") == "a:1"
+}
+
+test "the list of models is found with and without /v1" {
+    provide { http.Client.Stub(.empty()) } {
+        http.ClientStubCtrl.on_get("/models", 404, "no")
+        http.ClientStubCtrl.on_get("/v1/models", 200, "{\"data\":[{\"id\":\"b\"},{\"id\":\"a\",\"x\":1}]}")
+        let o = offer(Server { url: "a.test", model: "", key: "k" })?
+        assert o.url == "https://a.test/v1" && o.models == ["a", "b"]
+    }
 }
 
 test "pieces, empty chunks and errors" {

@@ -1,4 +1,4 @@
-namespace femme
+namespace femme_core
 
 /// The longest name a tag may have.
 const TAG_MAX: u64 = 24

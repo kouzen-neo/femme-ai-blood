@@ -1,5 +1,5 @@
 Workspace {
-    members: ["live2d", "live2d_load", "raster", "spirv", "vulkan", "live2d_gpu", "preview", "chat_api", "door", "app"]
+    members: ["live2d", "live2d_load", "raster", "spirv", "vulkan", "live2d_gpu", "preview", "chat_api", "door", "core", "app", "phone"]
     toolchain: "0.0.28"
     grants: [
         Grant { via: ["http", "schedule"], source: .Blood, caps: [.Clock] }

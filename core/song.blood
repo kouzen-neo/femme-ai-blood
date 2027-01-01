@@ -1,7 +1,8 @@
-/// Quiet bar music, made here and played through the sound server's own player.
-namespace femme
+/// Quiet bar music, made here.
+namespace femme_core
 
-const RATE: f32 = 24000.0
+/// Samples a second, one channel.
+pub const RATE: f32 = 24000.0
 /// Seconds of a beat.
 const BEAT: f32 = 0.9
 const BARS: u64 = 16
@@ -79,41 +80,6 @@ pub fn compose() -> Vec<u8> {
         out.push((v >> 8 & 255).to_u8())
     }
     out
-}
-
-/// Players that take plain samples on their input, in the order they are tried.
-priv fn players() -> Vec<std.sys.Command> {
-    let pulse = std.sys.command("pacat")
-    pulse.args = ["--playback", "--format=s16le", "--rate=24000", "--channels=1", "--latency-msec=200", "--client-name=Femme"]
-    let pipewire = std.sys.command("pw-cat")
-    pipewire.args = ["--playback", "--raw", "--format=s16", "--rate=24000", "--channels=1", "-"]
-    let alsa = std.sys.command("aplay")
-    alsa.args = ["-q", "-t", "raw", "-f", "S16_LE", "-r", "24000", "-c", "1"]
-    [move pulse, move pipewire, move alsa]
-}
-
-/// Plays while the last word from `switch` was `true`, until it closes.
-pub fn play_music(switch: std.sync.Channel<bool>) needs { std.sys.Process } {
-    let song: Vec<u8> = []
-    while (try switch.recv()) is .Ok(on) {
-        if !on { continue }
-        if song.len() == 0 { song = compose() }
-        for command in players() {
-            let child = std.sys.spawn_io(command, std.sys.SpawnOptions.piped()) catch { _ => continue }
-            let at: u64 = 0
-            let wanted = true
-            loop {
-                if switch.try_recv() is .Ok(on) { wanted = on }
-                if !wanted { break }
-                let end = std.num.min(at + 4800, song.len())
-                // waits while the player has enough
-                if (try child.write_all(song[at..end])) is .Err(_) { break }
-                at = if end == song.len() { 0 } else { end }
-            }
-            std.sys.IoChild.abort(move child)
-            break
-        }
-    }
 }
 
 test "the loop is quiet and never clips" {

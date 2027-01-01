@@ -1,0 +1,16 @@
+/// `femme_core`: Femme's behavior, the conversation and the picture, for the desktop window and the phone app.
+Package {
+    name: "femme_core"
+    src: "."
+    caps: [.Clock, .Env, .Fs, .Net, .Process, .Random, .Scheduler]
+    deps: [
+        Dep { name: "live2d" }
+        Dep { name: "live2d_load", caps: [.Fs] }
+        Dep { name: "live2d_gpu", allow_ffi: true }
+        Dep { name: "vulkan", allow_ffi: true }
+        Dep { name: "chat_api", caps: [.Clock, .Fs, .Net, .Process, .Random, .Scheduler] }
+        Dep { name: "door", caps: [.Fs, .Net] }
+        Dep { name: "http", source: .Blood, caps: [.Clock, .Fs, .Net, .Process, .Random, .Scheduler] }
+        Dep { name: "ui", source: .Blood, allow_ffi: true, allow_callbacks: ["blood_ui_live_relayout_cb"] }
+    ]
+}

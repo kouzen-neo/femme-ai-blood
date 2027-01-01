@@ -1,0 +1,255 @@
+namespace femme_core
+
+pub enum Who { You, Femme }
+
+/// `lines` is `text` broken to fit `width`.
+pub struct Line {
+    who: Who
+    text: str
+    /// The text with its tags, as the model wrote it.
+    raw: str = ""
+    lines: Vec<str> = []
+    width: f32 = 0.0
+    broken: u64 = 0
+}
+
+@derive(Eq)
+pub enum Msg {
+    Typed { text: str }
+    Send
+    View
+    /// Femme is dragged; the pointer went this far since the press.
+    Held { dx: f32, dy: f32 }
+    LetGo
+    Zoom { times: f32, x: f32, y: f32 }
+    /// Clicked without dragging, or twice in a row; in points of the stage.
+    Touch { x: f32, y: f32 }
+    Twice { x: f32, y: f32 }
+    Pointer { x: f32, y: f32 }
+    Away
+    Music
+    /// Opens the settings, and closes them without saving.
+    Settings
+    Leave
+    Url { text: str }
+    Key { text: str }
+    Model { text: str }
+    Bar
+    First
+    Models
+    Test
+    Save
+    /// Drops the memory with this place in the list.
+    Forget { note: u64 }
+    Tick
+}
+
+/// What the settings ask of the main loop.
+@derive(Copy, Eq)
+pub enum Wish { Save, Models, Test, Keep }
+
+/// A change to the view, in points of the stage; the main loop takes it.
+@derive(Copy)
+pub enum Gesture {
+    Drag { dx: f32, dy: f32 }
+    Zoom { times: f32, x: f32, y: f32 }
+    Touch { x: f32, y: f32 }
+    Twice { x: f32, y: f32 }
+}
+
+pub struct State {
+    settings: Settings = Settings {}
+    /// The settings, when they are open.
+    form: Form = Form {}
+    wishes: Vec<Wish> = []
+    /// On a touch screen the keyboard only comes when a field was tapped.
+    touch_screen: bool = false
+    /// The field that is being typed in.
+    typing_in: ui.Id = ui.Id.none()
+    log: Vec<Line> = []
+    draft: str = ""
+    /// What to say next; the main loop takes it.
+    outbox: Vec<str> = []
+    camera: Camera = Camera {}
+    gestures: Vec<Gesture> = []
+    /// How far the running drag has gone.
+    held_x: f32 = 0.0
+    held_y: f32 = 0.0
+    /// The pointer in the window, in points.
+    pointer: Option<(f32, f32)> = .None
+    /// The draft changed since the last frame.
+    typed: bool = false
+    heart: Heart = Heart {}
+    /// How Darling touched her since her last line was asked for.
+    touches: Vec<Spot> = []
+    /// Day and time, in words.
+    clock: str = ""
+    music: bool = false
+    room: ui.ImageId = ui.ImageId.none()
+    status: str = ""
+    picture: ui.ImageId = ui.ImageId.none()
+    /// The window, in points.
+    w: f32 = 0.0
+    h: f32 = 0.0
+    /// What the phone's own bars and keyboard cover, in points.
+    top: f32 = 0.0
+    bottom: f32 = 0.0
+    /// The keyboard's share of `bottom`.
+    keys: f32 = 0.0
+    focused: bool = true
+    /// How far the conversation could scroll in the last frame. Below zero: go to the end.
+    log_end: f32 = 0.0
+}
+
+/// Where things go: side by side, or one above the other in a narrow window.
+@derive(Copy)
+pub struct Places { top: f32, stage_w: f32, stage_h: f32, chat_w: f32, chat_h: f32, beside: bool }
+
+pub const PAD: f32 = 20.0
+
+pub fn places(w: f32, h: f32) -> Places {
+    if w >= 720.0 {
+        let chat = std.f32.clamp(w * 0.4, 320.0, 460.0)
+        Places { top: 0.0, stage_w: w - chat, stage_h: h, chat_w: chat, chat_h: h, beside: true }
+    } else {
+        let stage = std.f32.floor(h * 0.52)
+        Places { top: 0.0, stage_w: w, stage_h: stage, chat_w: w, chat_h: h - stage, beside: false }
+    }
+}
+
+pub fn State.places(s: State) -> Places { Places { top: s.top, ..places(s.w, std.f32.max(s.h - s.top - s.bottom, 1.0)) } }
+
+/// The same without the keyboard, for the room that stays behind it.
+pub fn State.rest_places(s: State) -> Places {
+    let p = places(s.w, std.f32.max(s.h - s.top - s.bottom + s.keys, 1.0))
+    if p.beside { p } else { Places { stage_h: p.stage_h + s.top, ..p } }
+}
+
+/// Everything in the window is under here; `draw` names it.
+priv fn all() -> ui.Id { ui.Id.root().child("window").child("root") }
+
+/// The message field, where typing goes again after anything else was clicked.
+pub fn entry() -> ui.Id { all().child("chat").child("entry").child("text") }
+
+pub fn log_id() -> ui.Id { all().child("chat").child("log") }
+
+pub fn form_id(field: str) -> ui.Id { all().child("settings").child("form").child(field) }
+
+/// Puts typing back into the message field.
+priv fn refocus(s: State, mut cmds: ui.Cmds<Msg>) {
+    if !s.form.open && (!s.touch_screen || s.typing_in == entry()) { cmds.focus(entry()) }
+}
+
+pub fn on(mut s: State, move msg: Msg, mut cmds: ui.Cmds<Msg>) {
+    match move msg {
+        .Typed { text } => {
+            s.draft = move text
+            s.typed = true
+        }
+        .Send => {
+            let text = s.draft.trim().clone()
+            if text != "" {
+                s.outbox.push(move text)
+                s.draft = ""
+            }
+            refocus(s, mut cmds)
+        }
+        .View => {
+            s.camera = Camera { full_body: !s.camera.full_body }
+            refocus(s, mut cmds)
+        }
+        .Held { dx, dy } => {
+            s.gestures.push(.Drag { dx: dx - s.held_x, dy: dy - s.held_y })
+            s.held_x = dx
+            s.held_y = dy
+        }
+        .LetGo => {
+            s.held_x = 0.0
+            s.held_y = 0.0
+            refocus(s, mut cmds)
+        }
+        .Zoom { times, x, y } => s.gestures.push(.Zoom { times, x, y })
+        .Touch { x, y } => {
+            s.gestures.push(.Touch { x, y })
+            s.held_x = 0.0
+            s.held_y = 0.0
+            refocus(s, mut cmds)
+        }
+        .Twice { x, y } => s.gestures.push(.Twice { x, y })
+        .Pointer { x, y } => s.pointer = .Some((x, y))
+        .Away => s.pointer = .None
+        .Music => {
+            s.music = !s.music
+            refocus(s, mut cmds)
+        }
+        .Settings => {
+            s.form = Form { open: true, api: Api { url: s.settings.api.url.clone(), model: s.settings.api.model.clone() }, bar: s.settings.bar, speaks_first: s.settings.speaks_first }
+            cmds.focus(ui.Id.none())
+        }
+        .Leave => {
+            s.form = Form {}
+            refocus(s, mut cmds)
+        }
+        .Save => {
+            s.settings.api = Api { url: s.form.api.url.trim().clone(), model: s.form.api.model.trim().clone(), key: s.form.key(s.settings.api) }
+            s.settings.bar = s.form.bar
+            s.settings.speaks_first = s.form.speaks_first
+            s.wishes.push(.Save)
+            s.form = Form {}
+            cmds.focus(ui.Id.none())
+            refocus(s, mut cmds)
+        }
+        .Forget { note } => {
+            s.heart.drop_note(note)
+            s.wishes.push(.Keep)
+        }
+        .Tick => {}
+        .Models => if !s.form.busy {
+            s.form.wait("Asking for the models…")
+            s.wishes.push(.Models)
+        }
+        .Test => if !s.form.busy {
+            s.form.wait("Waiting for an answer…")
+            s.wishes.push(.Test)
+        }
+        .Url { text } => s.form.api.url = move text
+        .Key { text } => s.form.api.key = move text
+        .Model { text } => s.form.api.model = move text
+        .Bar => s.form.bar = !s.form.bar
+        .First => s.form.speaks_first = !s.form.speaks_first
+    }
+}
+
+/// Time between frames; half the rate while another window has the focus.
+pub fn State.frame_ns(s: State) -> u64 { 1_000_000_000 / (if s.focused { s.settings.fps } else { std.num.max(s.settings.fps / 2, 10) }).to_u64() }
+
+pub enum Field.Kind { Message, Address, Secret, Name }
+
+/// A text field, for a platform that types into its own.
+pub struct Field { value: str, hint: str, kind: Field.Kind }
+
+pub fn State.read_field(s: State, id: ui.Id) -> Option<Field> {
+    if id == entry() { return .Some(Field { value: s.draft.clone(), hint: "Write a message", kind: .Message }) }
+    if !s.form.open { return .None }
+    if id == form_id("url") { return .Some(Field { value: s.form.api.url.clone(), hint: URL_HINT.clone(), kind: .Address }) }
+    if id == form_id("key") { return .Some(Field { value: s.form.api.key.clone(), hint: s.form.key_hint(s.settings.api), kind: .Secret }) }
+    if id == form_id("model") { return .Some(Field { value: s.form.api.model.clone(), hint: MODEL_HINT.clone(), kind: .Name }) }
+    .None
+}
+
+pub fn State.write_field(mut s: State, id: ui.Id, text: str) {
+    if id == entry() {
+        s.draft = text.clone()
+        s.typed = true
+    } else if id == form_id("url") {
+        s.form.api.url = text.clone()
+    } else if id == form_id("key") {
+        s.form.api.key = text.clone()
+    } else if id == form_id("model") {
+        s.form.api.model = text.clone()
+    }
+}
+
+pub fn said(log: Vec<Line>) -> Vec<Said> {
+    [Said { who: match l.who { .You => "You", .Femme => "Femme" }, text: if l.raw != "" { l.raw.clone() } else { l.text.clone() } } for l in log]
+}

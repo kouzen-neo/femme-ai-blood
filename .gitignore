@@ -6,3 +6,7 @@
 *.exp
 *.o
 *.obj
+phone/build/
+phone/android/
+phone/mac/
+phone/ui_*.h

@@ -1,5 +1,5 @@
 /// What lasts in Femme: her mood, how drunk she is, how close the two are and what she remembers.
-namespace femme
+namespace femme_core
 
 @derive(Copy, Eq, std.Json)
 pub enum Feeling { Calm, Happy, Angry, Sad, Shy, Jealous }
@@ -94,6 +94,9 @@ pub fn Heart.remember(mut h: Heart, note: str) {
     h.notes.push(text.clone())
     while h.notes.len() > NOTES { h.notes.remove(0) ?? break }
 }
+
+/// Drops one memory by its place in the list.
+pub fn Heart.drop_note(mut h: Heart, at: u64) { if at < h.notes.len() { let _ = try h.notes.remove(at) } }
 
 /// Drops every note with these words. Returns how many went.
 pub fn Heart.forget(mut h: Heart, words: str) -> u64 {

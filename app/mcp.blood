@@ -20,7 +20,7 @@ const NAME_ONLY: str = r#"{"type":"object","properties":{"name":{"type":"string"
 priv fn tools() -> Vec<mcp.Tool> fails { mcp.Error } {
     [
         mcp.Tool.new("femme_say", "Femme says this in her window, with moving lips. Leave out expression and motion in ordinary answers: her resting face fits those. For a real reaction use one; it passes by itself after a few seconds. Names come from femme_state. A tag such as [Joy] inside the text shows a face right there. One face per line: only the first counts. [mood: angry] (or happy, sad, shy, jealous, calm) changes the mood that stays on her afterwards, [drink] is one more glass for her, [remember: something about the person] keeps a fact for good.", mcp.Schema.parse(r#"{"type":"object","properties":{"text":{"type":"string"},"expression":{"type":"string"},"motion":{"type":"string"}},"required":["text"]}"#)?)
-        mcp.Tool.new("femme_wait", "Waits up to `seconds` for the next message the person writes to Femme and returns it. Empty when none came; call it again to keep listening. The line in brackets after it tells her mood, what the person did and what she remembers; write her answer to fit. It can also come alone, when it is up to her to speak first. Answer with femme_say.", mcp.Schema.parse(r#"{"type":"object","properties":{"seconds":{"type":"integer","minimum":0,"maximum":3600}}}"#)?)
+        mcp.Tool.new("femme_wait", "Waits up to `seconds` for the next message the person writes to Femme and returns it. Empty when none came; call it again to keep listening. The line in brackets after it tells her mood, what the person did and what she remembers; write her answer to fit. It can also come alone, when it is up to her to speak first. femme_core.Answer with femme_say.", mcp.Schema.parse(r#"{"type":"object","properties":{"seconds":{"type":"integer","minimum":0,"maximum":3600}}}"#)?)
         mcp.Tool.new("femme_expression", "Changes Femme's face. \"neutral\" clears it.", mcp.Schema.parse(NAME_ONLY)?)
         mcp.Tool.new("femme_motion", "Plays one of Femme's motions.", mcp.Schema.parse(NAME_ONLY)?)
         mcp.Tool.new("femme_view", "Shows Femme close up or with her full body.", mcp.Schema.parse(r#"{"type":"object","properties":{"full_body":{"type":"boolean"}},"required":["full_body"]}"#)?)
@@ -29,7 +29,7 @@ priv fn tools() -> Vec<mcp.Tool> fails { mcp.Error } {
     ]
 }
 
-priv fn order_of(call: mcp.Tool.Call) -> Order fails { std.json.Bad, mcp.Error } {
+priv fn order_of(call: mcp.Tool.Call) -> femme_core.Order fails { std.json.Bad, mcp.Error } {
     match call.name {
         "femme_say" => {
             let a = call.decode<SayArgs>()?
@@ -51,7 +51,7 @@ pub fn serve_mcp(door_path: str) -> u8 needs { std.sys.Stdio, std.sys.Net, std.s
         while runner.next(mut session)? is .Some(event) {
             match move event {
                 .CallTool(call) => {
-                    let asked: Option<Order> = try order_of(call)
+                    let asked: Option<femme_core.Order> = try order_of(call)
                     let out = match asked {
                         .None => mcp.Tool.Result.error("the arguments don't fit this tool")
                         .Some(order) => {

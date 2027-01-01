@@ -1,0 +1,166 @@
+/// The settings, while they are open. `api.key` only holds a newly typed key.
+namespace femme_core
+
+pub struct Form {
+    open: bool = false
+    api: Api = Api {}
+    bar: bool = true
+    speaks_first: bool = true
+    /// What the server offers, once it was asked.
+    models: Vec<str> = []
+    /// How the list or the test went.
+    said: str = ""
+    busy: bool = false
+    /// What Femme remembers, each broken to fit `width`.
+    notes: Vec<Vec<str>> = []
+    said_lines: Vec<str> = []
+    priv width: f32 = 0.0
+    priv wrapped: Vec<str> = []
+    priv wrapped_said: str = ""
+}
+
+/// How many models are listed at once.
+const LISTED: u64 = 30
+const SMALL: f32 = 13.0
+const URL_HINT: str = "https://api.example.com/v1"
+const MODEL_HINT: str = "Name of the model"
+/// The widest the settings get when they have the whole window.
+const FORM_MOST: f32 = 560.0
+
+pub fn Form.wait(mut f: Form, text: str) {
+    f.busy = true
+    f.said = text.clone()
+}
+
+/// What the chat server had to say to the settings.
+pub fn Form.take(mut f: Form, part: Part) {
+    match part {
+        .Models { url, names } => {
+            f.busy = false
+            f.api.url = url.clone()
+            f.models = names.clone()
+            f.said = if names.len() == 1 { "1 model. Tap it to use it." } else { "${names.len()} models. Pick one, or type to narrow the list." }
+        }
+        .Tested => {
+            f.busy = false
+            f.said = "It works."
+        }
+        .Refused { text } => {
+            f.busy = false
+            f.said = "Failed: $text"
+        }
+        _ => {}
+    }
+}
+
+/// The models that fit what was typed. A name that is in the list already shows them all, to pick another.
+pub fn Form.matching(f: Form) -> Vec<str> {
+    let typed = f.api.model.trim().lower()
+    if f.models.contains(f.api.model.trim()) { typed = "" }
+    [m.clone() for m in f.models if typed == "" || m.lower().contains(typed)]
+}
+
+fn form_width(p: Places) -> f32 { if p.beside { p.chat_w } else { std.f32.min(p.chat_w, FORM_MOST) } }
+
+pub fn Form.wrap_notes(mut f: Form, notes: Vec<str>, p: Places, measure: |str, f32| -> f32) {
+    let width = form_width(p) - PAD * 2.0
+    if width != f.width || f.wrapped != notes {
+        f.wrapped = notes.clone()
+        f.notes = [wrap(n, width - 80.0) { t => measure(t, BODY_SIZE) } for n in notes]
+    }
+    if width != f.width || f.wrapped_said != f.said {
+        f.wrapped_said = f.said.clone()
+        f.said_lines = wrap(f.said, width) { t => measure(t, SMALL) }
+    }
+    f.width = width
+}
+
+/// The key to use: a new one, or the saved one as long as the server stays the same.
+pub fn Form.key(f: Form, saved: Api) -> str {
+    let typed = f.api.key.trim()
+    if typed != "" { return typed.clone() }
+    if saved.key != "" && chat_api.host(f.api.url) == chat_api.host(saved.url) { saved.key.clone() } else { "" }
+}
+
+pub fn Form.key_hint(f: Form, saved: Api) -> str { if f.api.key == "" && f.key(saved) != "" { "Saved. Type to replace it" } else { "Leave empty if there is none" } }
+
+fn form(s: State, f: Form, p: Places, mut v: ui.View<Msg>) {
+    let high = if p.beside { p.chat_h } else { p.stage_h + p.chat_h }
+    let title = v.style(ui.Style { font: ui.Font.sized(18.0, ui.FACE_MEDIUM), color: .Some(ink(TEXT)) })
+    let head = v.style(ui.Style { font: ui.Font.sized(BODY_SIZE, ui.FACE_MEDIUM), color: .Some(ink(TEXT)) })
+    let label = v.style(ui.Style { font: ui.Font.sized(SMALL, ui.FACE_REGULAR), color: .Some(ink(MUTED)) })
+    let body = v.style(ui.Style { font: body_font(), color: .Some(ink(TEXT)) })
+    let quiet = v.style(quiet_button())
+    let go = v.style(main_button())
+    let field = v.style(field_style())
+    let pick = v.style(ui.Style { font: body_font(), color: .Some(ink(TEXT)), hover_color: .Some(ink(ACCENT)), pad: ui.Insets.xy(14.0, 8.0) })
+    let picked = v.style(ui.Style { font: body_font(), color: .Some(ink(ACCENT)), pad: ui.Insets.xy(14.0, 8.0) })
+    v.key(.Escape, ui.Mods {}, .Leave)
+    v.col("settings", ui.Box { w: .Fixed(form_width(p)), h: .Fixed(high), pad: ui.Insets.all(PAD), gap: 16.0 }) { mut v =>
+        v.row("top", ui.Box { w: .Fill, h: .Hug, gap: 10.0, align: .Center }) { mut v =>
+            v.text_box("title", "Settings", .Fill, .Hug, title)
+            v.button_styled("leave", "Cancel", quiet, .Leave)
+            v.button_styled("save", "Save", go, .Save)
+        }
+        v.scroll("form", ui.Box { w: .Fill, h: .Fill, gap: 8.0 }) { mut v =>
+            v.text("ai", "AI provider (OpenAI compatible)", head)
+            v.text("url_label", "Address", label)
+            v.field("url", URL_HINT, f.api.url, ui.FieldSpec { h: .Fixed(42.0), style: field }) { move text => Msg.Url { text: move text } }
+            v.text("key_label", "API key", label)
+            // a saved key is never shown again, and a new one only while it is typed
+            let covered = f.api.key != "" && s.typing_in != form_id("key")
+            v.field("key", if covered { "New key. Save to keep it" } else { f.key_hint(s.settings.api) }, if covered { "" } else { f.api.key }, ui.FieldSpec { h: .Fixed(42.0), style: field }) { move text => Msg.Key { text: move text } }
+            v.text("model_label", "Model", label)
+            v.field("model", MODEL_HINT, f.api.model, ui.FieldSpec { h: .Fixed(42.0), style: field }) { move text => Msg.Model { text: move text } }
+            v.row("ask", ui.Box { w: .Fill, h: .Hug, pad: ui.Insets.xy(0.0, 4.0), gap: 10.0 }) { mut v =>
+                v.button_styled("models", "Get models", quiet, .Models)
+                v.button_styled("test", "Test", quiet, .Test)
+            }
+            v.col("said", ui.Box { w: .Fill, h: .Hug, gap: 2.0 }) { mut v =>
+                for n in 0..f.said_lines.len() { v.col_ix(n, ui.Box { h: .Hug }) { mut v => v.text("line", f.said_lines[n], label) } }
+            }
+            let fit = f.matching()
+            v.col("list", ui.Box { w: .Fill, h: .Hug, pad: ui.Insets.xy(0.0, if fit.len() > 0 { 8.0 } else { 0.0 }) }) { mut v =>
+                for n in 0..std.num.min(fit.len(), LISTED) {
+                    v.col_ix(n, ui.Box { w: .Fill, h: .Hug }) { mut v => v.button_box("pick", fit[n], .Fill, .Hug, if fit[n] == f.api.model { picked } else { pick }, .Model { text: fit[n].clone() }) }
+                }
+            }
+            if fit.len() > LISTED { v.text("more", "and ${fit.len() - LISTED} more", label) }
+            v.text("bar_head", "The bar", head)
+            v.row("switches", ui.Box { w: .Fill, h: .Hug, pad: ui.Insets.xy(0.0, 4.0), gap: 10.0 }) { mut v =>
+                v.button_styled("bar", if f.bar { "Background on" } else { "Background off" }, quiet, .Bar)
+                v.button_styled("first", if f.speaks_first { "Speaks first on" } else { "Speaks first off" }, quiet, .First)
+            }
+            v.text("notes_head", "What Femme remembers", head)
+            if f.notes.len() == 0 { v.text("none", "Nothing yet.", label) }
+            v.col("notes", ui.Box { w: .Fill, h: .Hug, gap: 8.0 }) { mut v =>
+                for n in 0..f.notes.len() {
+                    v.row_ix(n, ui.Box { w: .Fill, h: .Hug, gap: 10.0, align: .Center }) { mut v =>
+                        v.col("note", ui.Box { w: .Fill, h: .Hug, gap: 2.0 }) { mut v =>
+                            for k in 0..f.notes[n].len() { v.col_ix(k, ui.Box { h: .Hug }) { mut v => v.text("line", f.notes[n][k], body) } }
+                        }
+                        v.button_styled("forget", "Forget", quiet, .Forget { note: n })
+                    }
+                }
+            }
+        }
+    }
+}
+
+test "the list of models narrows while typing" {
+    let f = Form { models: ["big-one", "small-one", "small-two"] }
+    f.api.model = "SMALL"
+    assert f.matching() == ["small-one", "small-two"]
+    f.api.model = "small-two"
+    assert f.matching().len() == 3
+}
+
+test "a saved key stays with its server" {
+    let saved = Api { url: "https://a.test/v1", model: "m", key: "old" }
+    let f = Form { api: Api { url: "a.test" } }
+    assert f.key(saved) == "old"
+    f.api.url = "https://b.test/v1"
+    assert f.key(saved) == ""
+    f.api.key = " new "
+    assert f.key(saved) == "new"
+}

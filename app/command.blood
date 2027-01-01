@@ -1,15 +1,15 @@
 namespace femme
 
 /// Sends an order to the open window.
-pub fn send(door_path: str, order: Order) -> Answer needs { std.sys.Net, std.sys.Unix } {
+pub fn send(door_path: str, order: femme_core.Order) -> femme_core.Answer needs { std.sys.Net, std.sys.Unix } {
     let line = door.ask(door_path, std.json.encode(order)) catch {
-        e => return refusal(if e is .Closed { "Femme's window is not open" } else { e.text() })
+        e => return femme_core.refusal(if e is .Closed { "Femme's window is not open" } else { e.text() })
     }
-    std.json.decode<Answer>(line) catch { e => refusal("unreadable answer: ${e.format()}") }
+    std.json.decode<femme_core.Answer>(line) catch { e => femme_core.refusal("unreadable answer: ${e.format()}") }
 }
 
 /// The order a command line stands for.
-pub fn parse(args: Vec<str>) -> Order fails { live2d_load.Problem } {
+pub fn parse(args: Vec<str>) -> femme_core.Order fails { live2d_load.Problem } {
     let plain: Vec<str> = []
     let face = ""
     let motion = ""
@@ -66,14 +66,14 @@ pub fn command(args: Vec<str>, door_path: str) -> u8 needs { std.sys.Net, std.sy
 }
 
 /// An answer in words, for people and agents alike.
-pub fn answer_text(order: Order, a: Answer) -> str {
+pub fn answer_text(order: femme_core.Order, a: femme_core.Answer) -> str {
     match order {
         .Wait { .. } => {
             let said = std.text.join([m.text.clone() for m in a.messages], "\n")
             if a.now == "" { said } else if said == "" { "(${a.now})" } else { "$said\n(${a.now})" }
         }
         .History { .. } => std.text.join(["${m.who}: ${m.text}" for m in a.messages], "\n")
-        .State => "view: ${a.view}\nexpressions: ${listed(a.faces)}\nmotions: ${listed(a.motions)}\n\n${a.persona}\n\n${a.now}"
+        .State => "view: ${a.view}\nexpressions: ${femme_core.listed(a.faces)}\nmotions: ${femme_core.listed(a.motions)}\n\n${a.persona}\n\n${a.now}"
         _ => ""
     }
 }

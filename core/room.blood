@@ -1,5 +1,5 @@
 /// The bar behind Femme, painted small and shown large, so that it lies out of focus.
-namespace femme
+namespace femme_core
 
 const TALL: u64 = 270
 

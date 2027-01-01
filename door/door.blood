@@ -25,7 +25,8 @@ priv fn io(e: std.sys.IoError) -> Error { Error.Io { text: "$e" } }
 
 priv struct Caller { id: u64, fd: std.os.Fd, heard: std.bytes.Bytes, gone: bool }
 
-pub struct Door { path: str, listener: std.os.Fd, callers: Vec<Caller>, next: u64 }
+/// `listeners` holds one, or none for a door that stays shut.
+pub struct Door { path: str, listeners: Vec<std.os.Fd>, callers: Vec<Caller>, next: u64 }
 
 /// A line and the caller waiting for its answer.
 pub struct Heard { pub from: u64, pub line: str }
@@ -43,27 +44,38 @@ pub fn Door.open(path: str) -> Door needs { std.sys.Unix, std.sys.Net, std.sys.F
         }
     }
     let listener = std.sys.Unix.listen_with_mode(path, 8, 0o600) catch { e => fail io(e) }
-    errdefer std.sys.Net.close_quiet(move listener)
-    std.sys.Net.set_nonblocking(listener, true) catch { e => fail io(e) }
-    Door { path: path.clone(), listener, callers: [], next: 1 }
+    std.sys.Net.set_nonblocking(listener, true) catch {
+        e => {
+            std.sys.Net.close_quiet(move listener)
+            fail io(e)
+        }
+    }
+    let listeners: Vec<std.os.Fd> = []
+    listeners.push(move listener)
+    Door { path: path.clone(), listeners: move listeners, callers: [], next: 1 }
 }
 
+/// A door nobody can come through, for a place without other programs to talk to.
+pub fn Door.shut() -> Door { Door { path: "", listeners: [], callers: [], next: 1 } }
+
 pub fn Door.close(move d: Door) needs { std.sys.Net, std.sys.Fs } {
-    let Door { path, listener, callers, next: _ } = move d
-    std.sys.Net.close_quiet(move listener)
+    let Door { path, listeners, callers, next: _ } = move d
+    if listeners.len() > 0 { std.sys.Fs.remove(path) ?? () }
+    (move listeners).drain_with { move l => std.sys.Net.close_quiet(move l) }
     (move callers).drain_with { move c =>
         let Caller { fd, .. } = move c
         std.sys.Net.close_quiet(move fd)
     }
-    std.sys.Fs.remove(path) ?? ()
 }
 
 /// Lines that arrived since the last call. Never waits.
 pub fn Door.poll(mut d: Door) -> Vec<Heard> needs { std.sys.Unix, std.sys.Net } {
-    while (try std.sys.Unix.accept(d.listener)) is .Ok(fd) {
-        let ready = (try std.sys.Net.set_nonblocking(fd, true)) is .Ok(_)
-        d.callers.push(Caller { id: d.next, fd: move fd, heard: std.bytes.Bytes.new(), gone: !ready })
-        d.next += 1
+    for i in 0..d.listeners.len() {
+        while (try std.sys.Unix.accept(d.listeners[i])) is .Ok(fd) {
+            let ready = (try std.sys.Net.set_nonblocking(fd, true)) is .Ok(_)
+            d.callers.push(Caller { id: d.next, fd: move fd, heard: std.bytes.Bytes.new(), gone: !ready })
+            d.next += 1
+        }
     }
     let out: Vec<Heard> = []
     for i in 0..d.callers.len() {

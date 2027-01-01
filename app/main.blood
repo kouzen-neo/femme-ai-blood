@@ -15,7 +15,7 @@ femme mcp                                the same for agents, over MCP on stdin 
 
 pub fn main() -> u8 needs { std.sys.Env, std.sys.Fs, std.sys.Stdio } {
     let args = std.os.args()
-    let f = files()
+    let f = femme_core.files()
     if args.len() > 0 && !args[0].ends_with(".model3.json") {
         return provide { std.sys.Net.Live, std.sys.Unix.Live } {
             match args[0] {
@@ -42,22 +42,20 @@ pub fn main() -> u8 needs { std.sys.Env, std.sys.Fs, std.sys.Stdio } {
     }
 }
 
-priv fn open_window(f: Places.Files, given: str) needs { std.sys.Env, std.sys.Fs, std.sys.Clock, std.sys.Net, std.sys.Unix, std.sys.Process, std.tasks.Tasks, http.Client, ui.WindowHost, vulkan.Driver } fails { live2d_load.Problem } {
-    let settings = read_settings(f)?
+priv fn open_window(f: femme_core.Places.Files, given: str) needs { std.sys.Env, std.sys.Fs, std.sys.Clock, std.sys.Net, std.sys.Unix, std.sys.Process, std.tasks.Tasks, http.Client, ui.WindowHost, vulkan.Driver } fails { live2d_load.Problem } {
+    let settings = femme_core.read_settings(f)?
     if given != "" { settings.femme = given.clone() }
     if settings.femme == "" { fail live2d_load.Problem { text: "write the path of Femme.model3.json as \"femme\" in ${f.settings}" } }
-    let persona = read_persona(f)?
-    let server = chat_api.Server { url: settings.api.url.clone(), model: settings.api.model.clone(), key: settings.api.key.clone() }
-    let jobs = std.sync.Channel.unbounded<Vec<chat_api.Message>>()
+    let jobs = std.sync.Channel.unbounded<femme_core.Job>()
     defer std.sync.Channel.release(move jobs)
-    let parts = std.sync.Channel.unbounded<Part>()
+    let parts = std.sync.Channel.unbounded<femme_core.Part>()
     defer std.sync.Channel.release(move parts)
     let music = std.sync.Channel.unbounded<bool>()
     defer std.sync.Channel.release(move music)
     scope {
-        let worker = fork { work(server, jobs, parts) }
+        let worker = fork { femme_core.work(jobs, parts) }
         let band = fork { play_music(music) }
-        let shown = try show(settings, persona, f, jobs, parts, music)
+        let shown = try show(settings, f, jobs, parts, music)
         std.sync.Channel.close(jobs)
         std.sync.Channel.close(music)
         std.tasks.Task.cancel(move band)

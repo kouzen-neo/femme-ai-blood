@@ -1,5 +1,5 @@
 /// Where Femme stands in the picture. Everything is kept in her own units, so that a window of another size shows the same.
-namespace femme
+namespace femme_core
 
 /// The model's edges when it stands still, in model units.
 @derive(Copy)

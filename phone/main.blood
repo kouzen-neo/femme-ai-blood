@@ -1,0 +1,144 @@
+/// What Android calls. `BloodView` sends every event on one thread of its own; two more threads,
+/// started by the activity, talk to the chat server and play the music.
+namespace femme_phone
+
+extern service Bridge { fn register(vm: u64) -> i32 = "blood_android_register_view" }
+
+@export("JNI_OnLoad")
+pub fn load(vm: u64, reserved: u64) -> i32 {
+    let _ = reserved
+    provide { Bridge } { Bridge.register(vm) }
+}
+
+/// What the threads share.
+pub struct Wires { jobs: std.sync.Channel<femme_core.Job>, parts: std.sync.Channel<femme_core.Part>, music: std.sync.Channel<bool> }
+
+pub struct Line { wires: std.sync.Shared<Wires> }
+
+priv fn hang_up(move l: Line) {
+    let Line { wires } = move l
+    std.sync.Shared.release_with(move wires) { move w =>
+        let Wires { jobs, parts, music } = move w
+        std.sync.Channel.release(move jobs)
+        std.sync.Channel.release(move parts)
+        std.sync.Channel.release(move music)
+    }
+}
+
+priv fn keep_line(move l: Line) -> u64 {
+    match move std.hot.try_box_new_shared<Line>(move l) {
+        .Ok(at) => at
+        .Err(back) => {
+            hang_up(move back)
+            0
+        }
+    }
+}
+
+/// Opens the channels. Each thread, and the view through `FEMME_LINE`, takes one line of its own.
+@export("Java_io_github_kouzen_femme_MainActivity_open")
+pub fn open_line(env: u64, class: u64) -> u64 {
+    let _ = (env, class)
+    keep_line(Line { wires: std.sync.Shared.new(Wires { jobs: std.sync.Channel.unbounded(), parts: std.sync.Channel.unbounded(), music: std.sync.Channel.unbounded() }) })
+}
+
+@export("Java_io_github_kouzen_femme_MainActivity_share")
+pub fn share_line(env: u64, class: u64, line: u64) -> u64 {
+    let _ = (env, class)
+    let taken = std.hot.try_box_take<Line>(line)
+    match move taken {
+        .Some(l) => {
+            let other = Line { wires: std.sync.Shared.share(l.wires) }
+            if move std.hot.try_box_put<Line>(line, move l) is .Some(back) { hang_up(move back) }
+            keep_line(move other)
+        }
+        .None => 0
+    }
+}
+
+@export("Java_io_github_kouzen_femme_MainActivity_work")
+pub fn work(env: u64, class: u64, line: u64) {
+    let _ = (env, class)
+    let taken = std.hot.try_box_into_inner<Line>(line)
+    if move taken is .Some(l) {
+        // a chat server on this phone or the home network has no certificate
+        let policy = http.ClientReactorConfig { allow_http: true, allow_private_ips: true }
+        provide { std.sys.Host, std.tasks.PoolTasks, tls.awslc.Sys, tls.awslc.Live, http.DnsLookup, http.Client.Reactor(policy) } {
+            std.sync.Shared.with(l.wires) { w => femme_core.work(w.jobs, w.parts) }
+        }
+        hang_up(move l)
+    }
+}
+
+@export("Java_io_github_kouzen_femme_MainActivity_play")
+pub fn play(env: u64, class: u64, line: u64) {
+    let _ = (env, class)
+    let taken = std.hot.try_box_into_inner<Line>(line)
+    if move taken is .Some(l) {
+        provide { AAudio } { std.sync.Shared.with(l.wires) { w => play_music(w.music) } }
+        hang_up(move l)
+    }
+}
+
+@export("blood_android_open")
+pub fn open(snapshot: [u8]) -> u64 {
+    let _ = snapshot
+    provide { std.sys.Host, vulkan.Driver } {
+        let at = std.text.parse_u64(std.sys.Env.var_non_empty("FEMME_LINE") ?? "") ?? return 0
+        let taken = std.hot.try_box_into_inner<Line>(at)
+        match move taken {
+            .Some(l) => match move std.hot.try_box_new<Phone>(Phone.new(move l)) {
+                .Ok(handle) => handle
+                .Err(p) => {
+                    p.close()
+                    0
+                }
+            }
+            .None => 0
+        }
+    }
+}
+
+@export("blood_android_close")
+pub fn close(handle: u64) -> bool {
+    let taken = std.hot.try_box_into_inner<Phone>(handle)
+    match move taken {
+        .Some(p) => {
+            provide { std.sys.Host, vulkan.Driver } { p.close() }
+            true
+        }
+        .None => false
+    }
+}
+
+@export("blood_android_event")
+pub fn event(handle: u64, kind: u32, mods: u32, a: i32, b: i32, now_ns: u64, reduce_motion: bool, data: [u8]) -> u32 {
+    let _ = reduce_motion
+    let taken = std.hot.try_box_take<Phone>(handle)
+    match move taken {
+        .Some(p) => {
+            let reply: u32 = 0
+            provide { std.sys.Host, vulkan.Driver, ui.WindowHost, ui.AndroidViewHost } {
+                reply = p.event(handle, ui.engine.HostEvent { kind, mods, a, b, t_ns: now_ns }, data)
+                if move std.hot.try_box_put<Phone>(handle, move p) is .Some(back) { back.close() }
+            }
+            reply
+        }
+        .None => 0
+    }
+}
+
+/// Everything worth keeping is on disk already.
+@export("blood_android_snapshot")
+pub fn snapshot(handle: u64, mut out: [u8]) -> u64 {
+    let _ = (handle, out.len())
+    0
+}
+
+/// The text field that Android's keyboard writes into.
+@export("blood_android_editor")
+pub fn editor(handle: u64, mut out: [u8]) -> u64 {
+    let text = std.hot.try_with_box<Phone, Vec<u8>>(handle) { p => p.field_bytes() } ?? return 0
+    if text.len() <= out.len() { for i in 0..text.len() { out[i] = text[i] } }
+    text.len()
+}

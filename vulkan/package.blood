@@ -6,6 +6,6 @@ Package {
     caps: []
     ffi: Ffi {
         symbols: ["vk*", "malloc", "free", "memcpy"]
-        linux: Link { libs: ["vulkan"] }
+        common: Link { libs: ["vulkan"] }
     }
 }

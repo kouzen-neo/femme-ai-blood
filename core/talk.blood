@@ -1,4 +1,4 @@
-namespace femme
+namespace femme_core
 
 /// A face is a reaction: it passes after this long, also in the middle of a line.
 const FACE_NS: u64 = 3_500_000_000
@@ -17,14 +17,43 @@ const AGENT_NS: u64 = 60_000_000_000
 /// How many lines of the conversation the chat server gets.
 const CONTEXT: u64 = 40
 
-/// What comes back from the chat server.
-pub enum Part { Text { text: str }, Done, Failed { text: str } }
+/// What the chat server is asked for.
+pub enum Job {
+    Talk { server: chat_api.Server, messages: Vec<chat_api.Message> }
+    /// The list of models.
+    Models { server: chat_api.Server }
+    /// Whether an answer comes at all.
+    Test { server: chat_api.Server }
+}
 
-/// Sends each job to the chat server until `jobs` closes.
-pub fn work(server: chat_api.Server, jobs: std.sync.Channel<Vec<chat_api.Message>>, parts: std.sync.Channel<Part>) needs { http.Client } {
-    while (try jobs.recv()) is .Ok(messages) {
-        let done = try chat_api.stream(server, messages) { t => parts.try_send(.Text { text: t.clone() }) is .Ok(_) }
-        let _ = parts.try_send(match done { .Ok(_) => .Done, .Err(e) => .Failed { text: e.text.clone() } })
+/// What comes back from the chat server.
+pub enum Part {
+    Text { text: str }
+    Done
+    Failed { text: str }
+    Models { url: str, names: Vec<str> }
+    Tested
+    /// The list or the test failed.
+    Refused { text: str }
+}
+
+/// Does each job until `jobs` closes.
+pub fn work(jobs: std.sync.Channel<Job>, parts: std.sync.Channel<Part>) needs { http.Client } {
+    while (try jobs.recv()) is .Ok(job) {
+        let _ = parts.try_send(match job {
+            .Talk { server, messages } => {
+                let done = try chat_api.stream(server, messages) { t => parts.try_send(.Text { text: t.clone() }) is .Ok(_) }
+                match done { .Ok(_) => .Done, .Err(e) => .Failed { text: e.text.clone() } }
+            }
+            .Models { server } => match (try chat_api.offer(server)) {
+                .Ok(o) => .Models { url: o.url.clone(), names: o.models.clone() }
+                .Err(e) => .Refused { text: e.text.clone() }
+            }
+            .Test { server } => match (try chat_api.stream(server, [chat_api.Message { role: "user", content: "Say hi." }]) { _ => false }) {
+                .Ok(_) => .Tested
+                .Err(e) => .Refused { text: e.text.clone() }
+            }
+        })
     }
 }
 
@@ -39,7 +68,7 @@ pub struct Talk {
     gestures: Vec<str>
     /// Everything that is taken out of the text.
     tags: Vec<str>
-    has_api: bool
+    server: Option<chat_api.Server>
     speech: Speech = Speech { whole: true }
     /// The last line of the log is still being spoken.
     speaking: bool = false
@@ -69,7 +98,7 @@ pub struct Talk {
     dozing: bool = false
 }
 
-pub fn Talk.new(actor: live2d.Actor, persona: str, has_api: bool) -> Talk {
+pub fn Talk.new(actor: live2d.Actor, persona: str) -> Talk {
     let faces: Vec<str> = [e.name.clone() for e in actor.expressions]
     let motions: Vec<str> = []
     let gestures: Vec<str> = []
@@ -82,11 +111,11 @@ pub fn Talk.new(actor: live2d.Actor, persona: str, has_api: bool) -> Talk {
     let tags = faces.clone()
     for m in motions { tags.push(m.clone()) }
     tags.push("drink")
-    Talk { persona: persona.clone(), faces, motions, gestures, tags, has_api }
+    Talk { persona: persona.clone(), faces, motions, gestures, tags, server: .None }
 }
 
 /// The person wrote something. A waiting agent answers first, then the chat server.
-pub fn Talk.hear(mut t: Talk, mut s: State, text: str, mut d: door.Door, jobs: std.sync.Channel<Vec<chat_api.Message>>, now: u64) needs { std.sys.Net } {
+pub fn Talk.hear(mut t: Talk, mut s: State, text: str, mut d: door.Door, jobs: std.sync.Channel<Job>, now: u64) needs { std.sys.Net } {
     t.finish(mut s, now)
     s.log.push(Line { who: .You, text: text.clone(), raw: text.clone() })
     s.log_end = -1.0
@@ -102,7 +131,7 @@ pub fn Talk.hear(mut t: Talk, mut s: State, text: str, mut d: door.Door, jobs: s
             return
         }
     }
-    if !t.has_api {
+    if t.server.is_none() {
         t.unread.push(text.clone())
         return
     }
@@ -110,24 +139,25 @@ pub fn Talk.hear(mut t: Talk, mut s: State, text: str, mut d: door.Door, jobs: s
 }
 
 /// Asks the chat server for her next line. `event` is what happened when it isn't a message.
-priv fn Talk.ask(mut t: Talk, mut s: State, event: str, jobs: std.sync.Channel<Vec<chat_api.Message>>) {
+priv fn Talk.ask(mut t: Talk, mut s: State, event: str, jobs: std.sync.Channel<Job>) {
+    let .Some(server) = t.server else { return }
     let messages: Vec<chat_api.Message> = [chat_api.Message { role: "system", content: "${t.persona}\n\n${tag_rules(t.faces, t.gestures)}\n\n${situation(mut s)}" }]
     let from = if s.log.len() > CONTEXT { s.log.len() - CONTEXT } else { 0 }
     for i in from..s.log.len() {
         messages.push(chat_api.Message { role: match s.log[i].who { .You => "user", .Femme => "assistant" }, content: s.log[i].raw.clone() })
     }
     if event != "" { messages.push(chat_api.Message { role: "user", content: "($event)" }) }
-    t.asked = jobs.try_send(move messages) is .Ok(_)
+    t.asked = jobs.try_send(.Talk { server: server.clone(), messages: move messages }) is .Ok(_)
 }
 
 /// Lets her speak first because of `event`, once until the person writes again.
-pub fn Talk.prompt(mut t: Talk, mut s: State, event: str, mut d: door.Door, jobs: std.sync.Channel<Vec<chat_api.Message>>) needs { std.sys.Net } {
+pub fn Talk.prompt(mut t: Talk, mut s: State, event: str, mut d: door.Door, jobs: std.sync.Channel<Job>) needs { std.sys.Net } {
     if t.prompted || t.asked || t.agent_asked || t.speaking || t.unread.len() > 0 { return }
     let whole = "$event Say one short thing to Darling first, as it comes to you."
     if t.waiters.len() > 0 {
         let w = t.waiters.remove(0) ?? return
         t.prompted = d.answer(w.from, std.json.encode(Answer { now: "$whole ${situation(mut s)}" }))
-    } else if t.has_api {
+    } else if t.server is .Some(_) {
         t.prompted = true
         t.ask(mut s, whole, jobs)
     }
@@ -226,6 +256,7 @@ pub fn Talk.take(mut t: Talk, mut s: State, part: Part, now: u64) {
             t.speech.whole = true
             t.trouble = text.clone()
         }
+        _ => {}
     }
 }
 
@@ -368,8 +399,8 @@ pub fn Talk.go_on(mut t: Talk, mut s: State, mut actor: live2d.Actor, mut d: doo
         "AI failed: ${t.trouble}"
     } else if (t.asked || t.agent_asked) && !t.speaking {
         "Femme is typing…"
-    } else if !t.has_api && t.waiters.len() == 0 && (t.agent_seen == 0 || now - t.agent_seen > AGENT_NS) {
-        "No agent connected"
+    } else if t.server.is_none() && t.waiters.len() == 0 && (t.agent_seen == 0 || now - t.agent_seen > AGENT_NS) {
+        "No AI connected. Add one in Settings."
     } else {
         ""
     }
