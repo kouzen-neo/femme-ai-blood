@@ -133,7 +133,7 @@ pub fn plain(raw: str, names: Vec<str>) -> str {
 
 test "tags leave the text and come out in order" {
     let names: Vec<str> = ["Joy", "SoftSmile"]
-    assert plain("[Joy] Halo, [softsmile] Darling.", names) == "Halo, Darling."
+    assert plain("[Joy] Hello, [softsmile] Darling.", names) == "Hello, Darling."
     assert plain("[1] daftar [x", names) == "[1] daftar [x"
     assert plain("<think>hm [Joy]</think>\n\nYa.", names) == "Ya."
     let s = Speech { raw: "[Joy]a[SoftSmile]b", whole: true, due: 1.0e6 }
@@ -143,14 +143,14 @@ test "tags leave the text and come out in order" {
 
 test "a tag cut in half waits for the rest" {
     let names: Vec<str> = ["Joy"]
-    let s = Speech { raw: "Hai [Jo", due: 1.0e6 }
+    let s = Speech { raw: "Hey [Jo", due: 1.0e6 }
     assert s.step(0.0, names).len() == 0
-    assert s.shown == "Hai "
-    s.raw.push("y] ya")
+    assert s.shown == "Hey "
+    s.raw.push("y] you")
     s.whole = true
     s.due = 1.0e6
     assert s.step(0.0, names) == ["Joy"]
-    assert s.shown == "Hai ya"
+    assert s.shown == "Hey you"
 }
 
 test "a tag with words of its own is taken out whole" {

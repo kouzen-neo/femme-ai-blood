@@ -46,7 +46,7 @@ Click her head, cheek, ear, horn or tail; what she does depends on her mood, and
 ## Steer her from outside
 
 ```sh
-femme say "Halo, Darling" --expr SoftSmile --motion Hello
+femme say "Hello, Darling" --expr SoftSmile --motion Hello
 femme expr Smirk
 femme view full
 femme wait 60        # prints the next message written to her

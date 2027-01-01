@@ -82,7 +82,7 @@ pub fn answer_text(order: femme_core.Order, a: femme_core.Answer) -> str {
 }
 
 test "command lines become orders" {
-    assert parse(["say", "Halo", "Darling", "--expr", "Joy"])? == .Say { text: "Halo Darling", face: "Joy", motion: "" }
+    assert parse(["say", "Hello", "Darling", "--expr", "Joy"])? == .Say { text: "Hello Darling", face: "Joy", motion: "" }
     assert parse(["view", "full"])? == .View { full: true }
     assert parse(["wait"])? == .Wait { seconds: 30 }
     assert (try parse(["wait", "x"])) is .Err(_)
