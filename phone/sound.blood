@@ -44,24 +44,24 @@ priv fn stream() -> Option<u64> needs { AAudio } {
     .Some(s)
 }
 
-/// Plays while the last word from `switch` was `true`, until it closes.
-pub fn play_music(switch: std.sync.Channel<bool>) needs { AAudio } {
+/// Plays while the last word from `switch` was more than 0, that loud in percent, until it closes.
+pub fn play_music(switch: std.sync.Channel<u32>) needs { AAudio } {
     let song: Vec<u8> = []
     let at: u64 = 0
-    while (try switch.recv()) is .Ok(on) {
-        let wanted = on
-        if wanted && song.len() == 0 { song = femme_core.compose() }
-        while wanted {
+    while (try switch.recv()) is .Ok(first) {
+        let loud = first
+        if loud > 0 && song.len() == 0 { song = femme_core.compose() }
+        while loud > 0 {
             let s = stream() ?? break
             loop {
                 match switch.try_recv() {
-                    .Ok(on) => { wanted = on }
-                    .Err(.Closed) => { wanted = false }
+                    .Ok(now) => { loud = now }
+                    .Err(.Closed) => { loud = 0 }
                     .Err(.Empty) => {}
                 }
-                if !wanted { break }
+                if loud == 0 { break }
                 let end = std.num.min(at + FRAMES * 2, song.len())
-                let wrote = AAudio.write(s, song[at..end], ((end - at) / 2).to_i32(), 1_000_000_000)
+                let wrote = AAudio.write(s, femme_core.quieter(song[at..end], loud), ((end - at) / 2).to_i32(), 1_000_000_000)
                 // headphones were pulled out, or the like: open the new way out
                 if wrote < 0 { break }
                 at += wrote.to_u64() * 2

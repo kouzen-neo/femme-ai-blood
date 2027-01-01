@@ -41,7 +41,8 @@ priv fn Speech.next(s: Speech, names: Vec<str>) -> Next {
     let left = b.len() - s.at
     if b[s.at] == '<' {
         let size = std.num.min(left, THINK.len())
-        if s.raw[s.at..s.at + size] == THINK[0..size] {
+        let think: [u8] = THINK
+        if b[s.at..s.at + size] == think[0..size] {
             if find(s.raw, THINK_END, s.at) is .Some(end) { return .Skip { end: end + THINK_END.len() } }
             if !s.whole { return .Wait }
             if size == THINK.len() { return .Skip { end: b.len() } }
@@ -160,4 +161,8 @@ test "a tag with words of its own is taken out whole" {
     s.due = 500.0
     assert s.step(0.0, []) == ["remember: name is Ardi, likes gin and rum"]
     assert s.shown == "Oke! Siap."
+}
+
+test "a sign before a letter of several bytes is only a sign" {
+    for text in ["<é", "<3 é", "a <éééééé b", "[é", "<"] { assert plain(text, ["Joy"]) == text }
 }

@@ -1,0 +1,183 @@
+/// Pictures in the conversation: made small enough to send, and smaller still to show.
+namespace femme_core
+
+/// The longest side that is sent, and the one that is shown.
+const SENT: u32 = 1280
+const SHOWN: u32 = 400
+/// How many of the newest pictures stay on the screen.
+const SHOWN_LAST: u64 = 6
+
+/// A picture as the window shows it. `w` is 0 while there is none.
+pub struct Thumb { rgba: Vec<u8> = [], w: u32 = 0, h: u32 = 0, image: ui.ImageId = ui.ImageId.none() }
+
+/// A picture that goes with the next message.
+pub struct Photo { jpeg: Vec<u8>, thumb: Thumb }
+
+/// Size of a picture that fits into a square.
+priv fn fitting(w: u32, h: u32, side: u32) -> (u32, u32) {
+    let most = std.num.max(w, h)
+    if most <= side { return (w, h) }
+    (std.num.max((w.to_u64() * side.to_u64() / most.to_u64()).to_u32(), 1), std.num.max((h.to_u64() * side.to_u64() / most.to_u64()).to_u32(), 1))
+}
+
+/// Points the picture takes up inside a square.
+pub fn Thumb.size(t: Thumb, side: f32) -> ui.Size {
+    let most = std.num.max(std.num.max(t.w, t.h), 1).to_f32()
+    ui.Size { w: std.f32.max(t.w.to_f32() * side / most, 1.0), h: std.f32.max(t.h.to_f32() * side / most, 1.0) }
+}
+
+priv fn smaller(source: view image.Image, side: u32) -> image.Image fails { image.Error } {
+    let (w, h) = fitting(source.w, source.h, side)
+    image.resample(source, w, h, .Lanczos)?
+}
+
+priv fn thumb_of(source: view image.Image) -> Thumb fails { image.Error } {
+    let small = smaller(source, SHOWN)?
+    Thumb { rgba: small.pixels.clone(), w: small.w, h: small.h }
+}
+
+priv fn reading(e: image.Error) -> live2d_load.Problem {
+    live2d_load.Problem { text: match e { .PixelLimit { .. } => "the picture is too large", _ => "this is not a picture I can read" } }
+}
+
+/// Reads any usual picture file.
+pub fn photo(bytes: [u8]) -> Photo fails { live2d_load.Problem } {
+    let made: Photo = try {
+        let whole = image.decode(bytes, image.Caps.default())?
+        // a clear background becomes white, as in most windows
+        let flat = image.flatten_rgba(whole, 0x00ff_ffff)?
+        let small = turned(smaller(flat, SENT)?, turn_of(bytes))
+        Photo { jpeg: image.jpeg_encode(small, 85)?, thumb: thumb_of(small)? }
+    } catch { e => fail reading(e) }
+    made
+}
+
+/// A picture that was sent earlier.
+pub fn old_thumb(jpeg: [u8]) -> Option<Thumb> {
+    let whole = (try image.jpeg_decode(jpeg, image.Caps.default(), 4)).ok() ?? return .None
+    (try thumb_of(whole)).ok()
+}
+
+/// How a camera was held, as JPEG files say it: 1 is upright, 3, 6 and 8 are turned.
+priv fn turn_of(b: [u8]) -> u32 {
+    if b.len() < 4 || b[0] != 0xff || b[1] != 0xd8 { return 1 }
+    let at: u64 = 2
+    while at + 4 <= b.len() && b[at] == 0xff && b[at + 1] != 0xda {
+        let size = b[at + 2].to_u64() * 256 + b[at + 3].to_u64()
+        if b[at + 1] == 0xe1 && size >= 16 && at + 2 + size <= b.len() && b[at + 4] == 'E' && b[at + 5] == 'x' { return exif_turn(b[at + 10..at + 2 + size]) }
+        at += 2 + size
+    }
+    1
+}
+
+priv fn exif_turn(t: [u8]) -> u32 {
+    let little = t[0] == 'I'
+    let first = number(t, 4, 4, little)
+    if first + 2 > t.len() { return 1 }
+    for i in 0..number(t, first, 2, little) {
+        let entry = first + 2 + i * 12
+        if entry + 12 > t.len() { break }
+        if number(t, entry, 2, little) == 0x0112 { return number(t, entry + 8, 2, little).to_u32() }
+    }
+    1
+}
+
+priv fn number(t: [u8], at: u64, size: u64, little: bool) -> u64 {
+    if at + size > t.len() { return 0 }
+    let n: u64 = 0
+    for i in 0..size { n = n * 256 + t[if little { at + size - 1 - i } else { at + i }].to_u64() }
+    n
+}
+
+/// Turns a picture upright.
+priv fn turned(move source: image.Image, turn: u32) -> image.Image {
+    if turn != 3 && turn != 6 && turn != 8 { return source }
+    let (w, h) = (source.w.to_u64(), source.h.to_u64())
+    let (wide, tall) = if turn == 3 { (w, h) } else { (h, w) }
+    let out: Vec<u8> = Vec.filled(w * h * 4, 0u8)
+    for y in 0..tall {
+        for x in 0..wide {
+            let (fx, fy) = match turn { 3 => (w - 1 - x, h - 1 - y), 6 => (y, h - 1 - x), _ => (w - 1 - y, x) }
+            let (to, from) = ((y * wide + x) * 4, (fy * w + fx) * 4)
+            for k in 0..4u64 { out[to + k] = source.pixels[from + k] }
+        }
+    }
+    image.Image { w: wide.to_u32(), h: tall.to_u32(), pixels: move out }
+}
+
+/// Loads one missing picture of the conversation and lets go of the old ones.
+pub fn State.look_up(mut s: State, f: Places.Files) needs { std.sys.Fs } {
+    let n: u64 = 0
+    let loaded = false
+    for back in 0..s.log.len() {
+        let i = s.log.len() - 1 - back
+        if s.log[i].picture == "" { continue }
+        n += 1
+        if n > SHOWN_LAST {
+            if s.log[i].thumb.w > 0 {
+                if !s.log[i].thumb.image.is_none() { s.dropped.push(s.log[i].thumb.image) }
+                s.log[i].thumb = Thumb {}
+            }
+        } else if s.log[i].thumb.w == 0 && !s.log[i].lost && !loaded {
+            loaded = true
+            match move old_thumb(read_picture(f, s.log[i].picture)) {
+                .Some(t) => s.log[i].thumb = move t
+                .None => s.log[i].lost = true
+            }
+        }
+    }
+}
+
+/// The next picture that the window doesn't have yet; `hung` takes the name it got there.
+pub fn State.unhung(s: State) -> Option<Thumb> {
+    for l in s.log { if l.thumb.w > 0 && l.thumb.image.is_none() { return .Some(l.thumb.clone()) } }
+    for p in s.attached { if p.thumb.image.is_none() { return .Some(p.thumb.clone()) } }
+    .None
+}
+
+pub fn State.hung(mut s: State, name: ui.ImageId) {
+    for i in 0..s.log.len() {
+        if s.log[i].thumb.w > 0 && s.log[i].thumb.image.is_none() {
+            s.log[i].thumb.image = name
+            return
+        }
+    }
+    for i in 0..s.attached.len() { if s.attached[i].thumb.image.is_none() { s.attached[i].thumb.image = name } }
+}
+
+/// Another window has none of the pictures yet.
+pub fn State.unhang(mut s: State) {
+    s.picture = ui.ImageId.none()
+    s.room = ui.ImageId.none()
+    s.dropped.clear()
+    for i in 0..s.log.len() { s.log[i].thumb.image = ui.ImageId.none() }
+    for i in 0..s.attached.len() { s.attached[i].thumb.image = ui.ImageId.none() }
+}
+
+priv fn example(w: u32, h: u32) -> image.Image {
+    let p: Vec<u8> = []
+    for y in 0..h { for x in 0..w { for c in [if x * 2 < w { 255u8 } else { 0u8 }, if y * 2 < h { 255u8 } else { 0u8 }, 40u8, 255u8] { p.push(c) } } }
+    image.Image { w, h, pixels: move p }
+}
+
+test "a large picture is sent and shown smaller" {
+    let p = photo(image.png_encode(example(2000, 1000))?)?
+    let sent = image.decode(p.jpeg, image.Caps.default())?
+    assert sent.w == 1280 && sent.h == 640
+    assert p.thumb.w == 400 && p.thumb.h == 200 && p.thumb.rgba.len() == 400 * 200 * 4
+    assert old_thumb(p.jpeg) is .Some(_)
+    assert (try photo(std.bytes.of_str("not a picture"))) is .Err(_)
+}
+
+test "a picture from a turned camera stands upright" {
+    // the top left is white-red, and goes to the top right when turned by 6
+    let t = turned(example(4, 2), 6)
+    assert t.w == 2 && t.h == 4 && t.pixels[4] == 255 && t.pixels[5] == 255 && t.pixels[1] == 0
+    let back = turned(turned(example(4, 2), 6), 8)
+    assert back.pixels == example(4, 2).pixels
+    let plain = image.jpeg_encode(example(40, 20), 90)?
+    let held: Vec<u8> = [0xff, 0xd8, 0xff, 0xe1, 0, 34, 'E', 'x', 'i', 'f', 0, 0, 'M', 'M', 0, 42, 0, 0, 0, 8, 0, 1, 1, 0x12, 0, 3, 0, 0, 0, 1, 0, 6, 0, 0, 0, 0, 0, 0]
+    held.push_bytes(plain[2..plain.len()])
+    assert turn_of(plain) == 1 && turn_of(held) == 6
+    assert photo(held)?.thumb.w == 20
+}

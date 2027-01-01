@@ -41,11 +41,13 @@ const KEEP_NS: u64 = 1_000_000_000
 /// Breaks every text whose words or room changed. `width` measures a text of a size.
 pub fn fit_text(mut s: State, width: |str, f32| -> f32) {
     let p = s.places()
-    let room = p.chat_w - PAD * 2.0
+    let size = s.settings.text_size
+    let room = p.chat_w - (if s.companion { 40.0 } else { PAD * 2.0 })
     for i in 0..s.log.len() {
-        if s.log[i].width == room && s.log[i].broken == s.log[i].text.len() { continue }
-        s.log[i].lines = wrap(s.log[i].text, room) { t => width(t, BODY_SIZE) }
+        if s.log[i].width == room && s.log[i].size == size && s.log[i].broken == s.log[i].text.len() { continue }
+        s.log[i].lines = wrap(s.log[i].text, room) { t => width(t, size) }
         s.log[i].width = room
+        s.log[i].size = size
         s.log[i].broken = s.log[i].text.len()
     }
     let notes = s.heart.notes.clone()
@@ -65,8 +67,6 @@ pub fn follow(mut w: ui.Scene<Msg>, mut s: State, now: u64) -> bool {
 /// Seconds away before she says something on return, and before a start counts as coming back.
 const BACK_AFTER: u64 = 1200
 const HELLO_AFTER: i64 = 3600
-/// Seconds without a word before she breaks the silence.
-const SILENCE: u64 = 480
 const KEPT_EVERY_NS: u64 = 30_000_000_000
 
 priv fn wall() -> i64 needs { std.sys.Clock } { std.time.wall_ns() / 1_000_000_000 }
@@ -92,7 +92,17 @@ pub fn span_text(seconds: u64) -> str {
 
 priv fn keep(mut s: State, f: Places.Files) needs { std.sys.Fs, std.sys.Clock } {
     s.heart.seen = wall()
-    let _ = write_kept(f, Kept { heart: s.heart.clone(), music: s.music })
+    let _ = write_kept(f, Kept { heart: s.heart.clone(), music: s.music, story: s.story.clone(), fresh: s.log.len() - std.num.min(s.told, s.log.len()) })
+}
+
+/// Deletes the pictures that no line of the conversation shows any more.
+priv fn tidy_pictures(f: Places.Files, log: Vec<Line>) needs { std.sys.Fs } {
+    let there = (try std.sys.Fs.list(f.pictures)).ok() ?? return
+    for e in there {
+        let used = false
+        for l in log { if l.picture == e.name { used = true } }
+        if !used { drop_picture(f, e.name) }
+    }
 }
 
 /// Where the middle of her face starts in `vertices`.
@@ -141,7 +151,11 @@ pub struct Scene {
     kept_at: u64
     /// Seconds since the last visit.
     away: i64
-    playing: bool = false
+    /// How loud the music plays now, in percent.
+    playing: u32 = 0
+    /// The settings changed on their own, and when.
+    resaved_at: u64 = 0
+    stood: Companion
     left_at: u64 = 0
     greeted: bool = false
     room_w: f32 = 0.0
@@ -161,8 +175,9 @@ pub fn Scene.open(settings: Settings, f: Places.Files, key: Option<str>, mut s: 
     open_eyes(mut actor)
     actor.update(0.0)
     let size = extent(actor.rig)
-    let talk = Talk.new(actor, persona)
+    let talk = Talk.new(actor, persona, f.pictures)
     s.settings = settings.clone()
+    s.figure = (size.right - size.left) / std.f32.max(size.height(), 0.001)
     s.camera = read_camera(f)
     s.music = saved.music
     s.heart = move saved.heart
@@ -170,7 +185,12 @@ pub fn Scene.open(settings: Settings, f: Places.Files, key: Option<str>, mut s: 
     let away = if s.heart.seen > 0 { std.num.max(started - s.heart.seen, 0) } else { 0 }
     s.heart.pass(std.num.min(away, 1_000_000).to_f32())
     s.clock = clock_text(started)
-    for l in history { s.log.push(Line { who: if l.who == "Femme" { .Femme } else { .You }, text: plain(l.text, talk.tags), raw: l.text.clone() }) }
+    for l in history { s.log.push(Line { who: if l.who == "Femme" { .Femme } else { .You }, text: plain(l.text, talk.tags), raw: l.text.clone(), picture: l.picture.clone() }) }
+    s.story = move saved.story
+    s.told = s.log.len() - std.num.min(saved.fresh, s.log.len())
+    tidy_pictures(f, s.log)
+    for l in s.log { if l.picture != "" { s.seen_name = l.picture.clone() } }
+    s.seen = read_picture(f, s.seen_name)
     let nose = nose_of(actor.rig)
     let pixels: Vec<live2d_gpu.Pixels> = [live2d_gpu.Pixels.new(t.w, t.h, t.pixels, settings.texture) for t in model.textures]
     let d = if f.door == "" { door.Door.shut() } else { door.Door.open(f.door) catch { e => fail live2d_load.Problem { text: "${f.door}: ${e.text()}" } } }
@@ -184,7 +204,7 @@ pub fn Scene.open(settings: Settings, f: Places.Files, key: Option<str>, mut s: 
     let shown = s.camera
     Scene {
         files: f.clone(), actor: move actor, painter: move painter, door: move d, talk: move talk, size, key: key.clone()
-        shown, near: shown.near(), nose, kept: shown, born: now, last: now, kept_at: now, away
+        shown, near: shown.near(), nose, kept: shown, stood: settings.companion, born: now, last: now, kept_at: now, away
     }
 }
 
@@ -198,9 +218,11 @@ pub fn Scene.close(move c: Scene, mut s: State) needs { vulkan.Driver, std.sys.F
 }
 
 /// Does what was asked in the settings.
-priv fn Scene.set_up(mut c: Scene, mut s: State, jobs: std.sync.Channel<Job>) needs { std.sys.Fs, std.sys.Clock } {
+priv fn Scene.set_up(mut c: Scene, mut s: State, jobs: std.sync.Channel<Job>, now: u64) needs { std.sys.Fs, std.sys.Clock } {
     c.talk.server = s.settings.server(c.key)
-    for wish in s.wishes {
+    let wishes = s.wishes.clone()
+    s.wishes.clear()
+    for wish in wishes {
         match wish {
             .Save => {
                 c.talk.trouble = ""
@@ -208,22 +230,47 @@ priv fn Scene.set_up(mut c: Scene, mut s: State, jobs: std.sync.Channel<Job>) ne
             }
             .Models | .Test => {
                 let form = s.form.clone()
-                let key = form.key(s.settings.api)
+                let key = s.settings.key_for(form.api)
                 if form.api.key.trim() == "" && c.key is .Some(given) { key = given.clone() }
-                let server = chat_api.Server { url: form.api.url.clone(), model: form.api.model.trim().clone(), key: move key }
+                let server = chat_api.Server { kind: form.api.kind(), url: form.api.url.clone(), model: form.api.model.trim().clone(), key: move key }
                 let _ = jobs.try_send(if wish is .Models { .Models { server } } else { .Test { server } })
             }
             .Keep => keep(mut s, c.files)
+            .Clear => {
+                c.talk.clear(mut s, jobs)
+                let _ = write_history(c.files, [])
+                tidy_pictures(c.files, s.log)
+                keep(mut s, c.files)
+            }
+            .Stop => {
+                c.talk.stop(mut s, jobs, now)
+                let _ = write_history(c.files, said(s.log))
+            }
+            .Again => c.talk.again(mut s, jobs, now)
         }
     }
-    s.wishes.clear()
 }
 
 /// Moves everything on to `now`. `true` when there is a new picture to `put`; `scale` is pixels for each point.
-pub fn Scene.step(mut c: Scene, mut s: State, jobs: std.sync.Channel<Job>, parts: std.sync.Channel<Part>, music: std.sync.Channel<bool>, now: u64, scale: f32) -> bool needs { vulkan.Driver, std.sys.Fs, std.sys.Clock, std.sys.Net, std.sys.Unix } fails { live2d_load.Problem } {
-    c.set_up(mut s, jobs)
+pub fn Scene.step(mut c: Scene, mut s: State, jobs: std.sync.Channel<Job>, parts: std.sync.Channel<Part>, music: std.sync.Channel<u32>, now: u64, scale: f32) -> bool needs { vulkan.Driver, std.sys.Fs, std.sys.Clock, std.sys.Net, std.sys.Unix } fails { live2d_load.Problem } {
+    c.set_up(mut s, jobs, now)
     if s.outbox.len() > 0 {
-        for text in s.outbox { c.talk.hear(mut s, text, mut c.door, jobs, now) }
+        for o in s.outbox {
+            let line = Line { who: .You, text: o.text.clone(), raw: o.text.clone() }
+            if o.photos.len() > 0 {
+                let name = "${std.time.wall_ns()}.jpg"
+                if write_picture(c.files, name, o.photos[0].jpeg) {
+                    line.picture = name.clone()
+                    line.thumb = o.photos[0].thumb.clone()
+                    s.seen_name = move name
+                    s.seen = o.photos[0].jpeg.clone()
+                } else {
+                    s.attach_trouble = "The picture could not be saved."
+                }
+            }
+            if line.text == "" && line.picture == "" { continue }
+            c.talk.hear(mut s, move line, mut c.door, jobs, now)
+        }
         s.outbox.clear()
         let _ = write_history(c.files, said(s.log))
     }
@@ -234,26 +281,33 @@ pub fn Scene.step(mut c: Scene, mut s: State, jobs: std.sync.Channel<Job>, parts
     let gone = (now - c.last) / 1_000_000_000
     c.last = now
     while parts.try_recv() is .Ok(part) {
+        if part is .Photo { photo } { s.attach(photo.clone()) }
+        if part is .NoPhoto { text } { s.attach_trouble = text.clone() }
         if s.form.open { s.form.take(part) }
         c.talk.take(mut s, part, now)
     }
+    s.look_up(c.files)
     let notes = s.heart.notes.len()
+    let told = s.told
     for heard in c.door.poll() { c.talk.obey(mut s, mut c.actor, heard, mut c.door, now) }
     let line_done = c.talk.go_on(mut s, mut c.actor, mut c.door, dt, now)
     if line_done { let _ = write_history(c.files, said(s.log)) }
-    if line_done || s.heart.notes.len() != notes { keep(mut s, c.files) }
+    if line_done || s.heart.notes.len() != notes || s.told != told { keep(mut s, c.files) }
+    c.talk.write_story(s, jobs)
+    s.watch_words(now)
     let p = s.places()
     s.heart.pass(if gone > 1 { gone.to_f32() } else { dt })
     let age = (now - c.born).to_f32() / 1.0e9
     c.actor.pose(s.heart.pose(age))
-    let v = c.shown.view(c.near, c.size, p.stage_w, p.stage_h)
+    let v = if s.companion { Camera {}.view(0.0, c.size, p.stage_w, p.stage_h) } else { c.shown.view(c.near, c.size, p.stage_w, p.stage_h) }
     let (hx, hy) = (v.x + c.actor.rig.vertices[c.nose] * v.scale, p.top + v.y - c.actor.rig.vertices[c.nose + 1] * v.scale)
     let (lx, ly) = c.gaze.step(mut s, hx, hy, c.talk.speaking, now)
     c.actor.look_x = lx
     c.actor.look_y = ly
     c.actor.update(dt)
-    if s.music != c.playing {
-        c.playing = s.music
+    let loud = if s.music { s.settings.volume } else { 0 }
+    if loud != c.playing {
+        c.playing = loud
         let _ = music.try_send(c.playing)
     }
     if gone > BACK_AFTER && c.left_at == 0 { c.left_at = now - gone * 1_000_000_000 }
@@ -268,8 +322,8 @@ pub fn Scene.step(mut c: Scene, mut s: State, jobs: std.sync.Channel<Job>, parts
     c.shown.approach(s.camera, 1.0 - std.f32.exp(-14.0 * dt))
     // the settings cover her in a narrow window
     if s.form.open && !p.beside { return false }
-    let seen = c.shown
-    seen.settle(c.size, p.stage_w, p.stage_h)
+    let seen = if s.companion { Camera {} } else { c.shown }
+    if !s.companion { seen.settle(c.size, p.stage_w, p.stage_h) }
     let (w, h) = ((p.stage_w * scale).to_u32(), (p.stage_h * scale).to_u32())
     if w == 0 || h == 0 { return false }
     let bytes = w.to_u64() * h.to_u64() * 4
@@ -277,9 +331,11 @@ pub fn Scene.step(mut c: Scene, mut s: State, jobs: std.sync.Channel<Job>, parts
     c.w = w
     c.h = h
     let back: [f32; 4] = [(BACK >> 16).to_f32() / 255.0, (BACK >> 8 & 255).to_f32() / 255.0, (BACK & 255).to_f32() / 255.0, 1.0]
-    let bar = s.settings.bar
-    c.painter.paint(c.actor.rig, w, h, seen.view(c.near, c.size, w.to_f32(), h.to_f32()), if bar { [0.0, 0.0, 0.0, 0.0] } else { back }, mut c.picture) catch { e => fail drawing(e) }
-    if bar { straighten(mut c.picture) }
+    // nothing of this on the desktop
+    let clear = s.settings.bar || s.companion
+    let near = if s.companion { 0.0 } else { c.near }
+    c.painter.paint(c.actor.rig, w, h, seen.view(near, c.size, w.to_f32(), h.to_f32()), if clear { [0.0, 0.0, 0.0, 0.0] } else { back }, mut c.picture) catch { e => fail drawing(e) }
+    if clear { straighten(mut c.picture) }
     true
 }
 
@@ -300,7 +356,7 @@ priv fn Scene.speak_first(mut c: Scene, mut s: State, jobs: std.sync.Channel<Job
         if c.away > HELLO_AFTER { c.talk.prompt(mut s, "Darling opens the door of your bar again after ${span_text(c.away.to_u64())}.", mut c.door, jobs) }
         else if c.away == 0 && s.log.len() == 0 { c.talk.prompt(mut s, "Darling comes into your bar for the first time.", mut c.door, jobs) }
     }
-    if c.talk.quiet(now) > SILENCE { c.talk.prompt(mut s, "Darling has been sitting here without a word for ${span_text(c.talk.quiet(now))}.", mut c.door, jobs) }
+    if c.talk.quiet(now) > s.settings.speaks_after * 60 { c.talk.prompt(mut s, "Darling has been sitting here without a word for ${span_text(c.talk.quiet(now))}.", mut c.door, jobs) }
 }
 
 /// Drags, zooms and touches since the last frame.
@@ -314,16 +370,25 @@ priv fn Scene.steer(mut c: Scene, mut s: State, p: Places, now: u64) needs { std
                 c.shown.drag(dx, dy, c.size, p.stage_w, p.stage_h)
             }
             .Touch { x, y } | .Twice { x, y } => {
-                let v = c.shown.view(c.near, c.size, p.stage_w, p.stage_h)
+                let v = if s.companion { Camera {}.view(0.0, c.size, p.stage_w, p.stage_h) } else { c.shown.view(c.near, c.size, p.stage_w, p.stage_h) }
                 match spot_at(c.actor.rig, (x - v.x) / v.scale, (v.y - y) / v.scale) {
                     .Some(spot) => if g is .Touch { .. } { c.talk.touched(mut s, mut c.actor, spot, now) }
                     .None => if g is .Twice { .. } { s.camera = Camera { full_body: s.camera.full_body } }
                 }
             }
+            .Zoom { times, .. } if s.companion => s.grow(times)
             .Zoom { times, x, y } => s.camera.zoom(times, x, y, c.size, p.stage_w, p.stage_h)
         }
     }
     s.gestures.clear()
+    if s.settings.companion != c.stood {
+        c.stood = s.settings.companion
+        c.resaved_at = now
+    }
+    if c.resaved_at > 0 && now - c.resaved_at > KEEP_NS {
+        c.resaved_at = 0
+        let _ = write_settings(c.files, s.settings)
+    }
     if s.camera != before { c.moved_at = now }
     if s.camera != c.kept && now - c.moved_at > KEEP_NS {
         c.kept = s.camera
@@ -333,13 +398,13 @@ priv fn Scene.steer(mut c: Scene, mut s: State, p: Places, now: u64) needs { std
 
 /// The bar behind her, when it has to be painted again. The answer goes to `State.room`.
 pub fn Scene.paint_room(mut c: Scene, s: State) -> Option<(Vec<u8>, u64, u64)> needs { std.sys.Clock } {
-    let hour = hour_now(wall())
+    let hour = match s.settings.hour { "day" => 12, "evening" => 17, "night" => 23, _ => hour_now(wall()) }
     let changed = s.w != c.room_w || s.h != c.room_h || hour != c.room_hour
     // painted once the window has stopped changing; until then the old one is stretched
     let still = s.room.is_none() || (s.w == c.seen_w && s.h == c.seen_h)
     c.seen_w = s.w
     c.seen_h = s.h
-    if !s.settings.bar || !changed || !still { return .None }
+    if s.companion || !s.settings.bar || !changed || !still { return .None }
     c.room_w = s.w
     c.room_h = s.h
     c.room_hour = hour

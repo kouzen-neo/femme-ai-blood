@@ -14,47 +14,99 @@ const SLEEPY_NS: u64 = 180_000_000_000
 const SLEEPY: str = "Sleepy"
 /// How long an agent counts as connected after its last order.
 const AGENT_NS: u64 = 60_000_000_000
-/// How many lines of the conversation the chat server gets.
-const CONTEXT: u64 = 40
+/// A picture is sent again this many lines after it came; then the words about it have to do.
+const SEES: u64 = 12
 
 /// What the chat server is asked for.
 pub enum Job {
-    Talk { server: chat_api.Server, messages: Vec<chat_api.Message> }
+    /// `turn` tells the answers apart.
+    Talk { turn: u64, server: chat_api.Server, messages: Vec<chat_api.Message> }
+    /// The answer to this turn isn't wanted any more.
+    Stop { turn: u64 }
+    /// The next chapter of the story. It makes way for talk unless it is `urgent`.
+    Story { turn: u64, urgent: bool, server: chat_api.Server, messages: Vec<chat_api.Message> }
     /// The list of models.
     Models { server: chat_api.Server }
     /// Whether an answer comes at all.
     Test { server: chat_api.Server }
 }
 
-/// What comes back from the chat server.
+/// What comes back from the chat server, and from whoever fetches pictures.
 pub enum Part {
-    Text { text: str }
-    Done
-    Failed { text: str }
+    Text { turn: u64, text: str }
+    Done { turn: u64 }
+    Failed { turn: u64, text: str }
+    /// Empty when it failed.
+    Story { turn: u64, text: str }
     Models { url: str, names: Vec<str> }
     Tested
     /// The list or the test failed.
     Refused { text: str }
+    Photo { photo: Photo }
+    NoPhoto { text: str }
 }
 
 /// Does each job until `jobs` closes.
-pub fn work(jobs: std.sync.Channel<Job>, parts: std.sync.Channel<Part>) needs { http.Client } {
-    while (try jobs.recv()) is .Ok(job) {
-        let _ = parts.try_send(match job {
-            .Talk { server, messages } => {
-                let done = try chat_api.stream(server, messages) { t => parts.try_send(.Text { text: t.clone() }) is .Ok(_) }
-                match done { .Ok(_) => .Done, .Err(e) => .Failed { text: e.text.clone() } }
+pub fn work(jobs: std.sync.Channel<Job>, parts: std.sync.Channel<Part>) needs { http.Client, std.tasks.Tasks } {
+    let waiting: Vec<Job> = []
+    loop {
+        let job = match move (try waiting.remove(0)) {
+            .Ok(j) => j
+            _ => match move (try jobs.recv()) { .Ok(j) => j, .Err(_) => return }
+        }
+        if job is .Stop { .. } { continue }
+        let closed = false
+        scope {
+            let task = fork { do_job(job, parts) }
+            let wanted = true
+            while wanted && !std.tasks.Task.is_finished(task) {
+                match jobs.recv_timeout(30_000_000) {
+                    .Ok(.Stop { turn }) => {
+                        if job is .Talk { turn: this, .. } && this == turn { wanted = false }
+                        waiting.retain { w => !(w is .Talk { turn: that, .. } && that == turn) }
+                    }
+                    .Ok(next) => {
+                        if next is .Talk { .. } && job is .Story { urgent: false, .. } { wanted = false }
+                        waiting.push(next)
+                    }
+                    .Err(.Timeout) => {}
+                    .Err(_) => {
+                        closed = true
+                        wanted = false
+                    }
+                }
             }
-            .Models { server } => match (try chat_api.offer(server)) {
-                .Ok(o) => .Models { url: o.url.clone(), names: o.models.clone() }
-                .Err(e) => .Refused { text: e.text.clone() }
-            }
-            .Test { server } => match (try chat_api.stream(server, [chat_api.Message { role: "user", content: "Say hi." }]) { _ => false }) {
-                .Ok(_) => .Tested
-                .Err(e) => .Refused { text: e.text.clone() }
-            }
-        })
+            if wanted { std.tasks.Task.join_ok(move task) } else { std.tasks.Task.cancel(move task) }
+        }
+        if closed { return }
+        if job is .Story { turn, .. } { let _ = parts.try_send(.Story { turn, text: "" }) }
     }
+}
+
+priv fn do_job(job: Job, parts: std.sync.Channel<Part>) needs { http.Client } {
+    let _ = parts.try_send(match job {
+        .Talk { turn, server, messages } => {
+            let done = try chat_api.stream(server, messages) { t => parts.try_send(.Text { turn, text: t.clone() }) is .Ok(_) }
+            match done { .Ok(_) => .Done { turn }, .Err(e) => .Failed { turn, text: e.text.clone() } }
+        }
+        .Story { turn, server, messages, .. } => {
+            let text = ""
+            let done = try chat_api.stream(server, messages) { t =>
+                text.push(t)
+                true
+            }
+            .Story { turn, text: if done is .Ok(_) { text.clone() } else { "" } }
+        }
+        .Models { server } => match (try chat_api.offer(server)) {
+            .Ok(o) => .Models { url: o.url.clone(), names: o.models.clone() }
+            .Err(e) => .Refused { text: e.text.clone() }
+        }
+        .Test { server } => match (try chat_api.stream(server, [chat_api.Message { role: "user", content: "Say hi." }]) { _ => false }) {
+            .Ok(_) => .Tested
+            .Err(e) => .Refused { text: e.text.clone() }
+        }
+        .Stop { .. } => return
+    })
 }
 
 priv struct Waiter { from: u64, until: u64 }
@@ -62,6 +114,8 @@ priv struct Waiter { from: u64, until: u64 }
 /// Who talks with whom: the person, the chat server and agents.
 pub struct Talk {
     persona: str
+    /// Where the pictures are, for agents.
+    pictures: str
     faces: Vec<str>
     motions: Vec<str>
     /// The motions that fit a line of talk.
@@ -80,13 +134,20 @@ pub struct Talk {
     prompted: bool = false
     clicks: u32 = 0
     clicked_at: u64 = 0
-    /// The chat server owes a reply.
+    /// The chat server owes a reply, to this turn.
     asked: bool = false
+    turn: u64 = 0
+    /// The line that another answer is to replace, until that one begins.
+    spare: Vec<Line> = []
+    /// The chapter that is being written ends here; it isn't tried again before the conversation has this many lines.
+    chapter: Option<u64> = .None
+    chapter_turn: u64 = 0
+    chapter_after: u64 = 0
     /// The current speech comes from the chat server and may still grow.
     streaming: bool = false
     waiters: Vec<Waiter> = []
     /// Messages no agent has read yet.
-    unread: Vec<str> = []
+    unread: Vec<Said> = []
     agent_seen: u64 = 0
     /// An agent has read a message and hasn't answered.
     agent_asked: bool = false
@@ -98,7 +159,7 @@ pub struct Talk {
     dozing: bool = false
 }
 
-pub fn Talk.new(actor: live2d.Actor, persona: str) -> Talk {
+pub fn Talk.new(actor: live2d.Actor, persona: str, pictures: str) -> Talk {
     let faces: Vec<str> = [e.name.clone() for e in actor.expressions]
     let motions: Vec<str> = []
     let gestures: Vec<str> = []
@@ -111,13 +172,17 @@ pub fn Talk.new(actor: live2d.Actor, persona: str) -> Talk {
     let tags = faces.clone()
     for m in motions { tags.push(m.clone()) }
     tags.push("drink")
-    Talk { persona: persona.clone(), faces, motions, gestures, tags, server: .None }
+    Talk { persona: persona.clone(), pictures: pictures.clone(), faces, motions, gestures, tags, server: .None }
 }
 
 /// The person wrote something. A waiting agent answers first, then the chat server.
-pub fn Talk.hear(mut t: Talk, mut s: State, text: str, mut d: door.Door, jobs: std.sync.Channel<Job>, now: u64) needs { std.sys.Net } {
+pub fn Talk.hear(mut t: Talk, mut s: State, move line: Line, mut d: door.Door, jobs: std.sync.Channel<Job>, now: u64) needs { std.sys.Net } {
+    // both messages get one answer
+    t.call_off(jobs)
+    t.spare.clear()
     t.finish(mut s, now)
-    s.log.push(Line { who: .You, text: text.clone(), raw: text.clone() })
+    let heard = t.for_agent(line)
+    s.log.push(move line)
     s.log_end = -1.0
     t.active_at = now
     t.prompted = false
@@ -125,29 +190,131 @@ pub fn Talk.hear(mut t: Talk, mut s: State, text: str, mut d: door.Door, jobs: s
     t.trouble = ""
     while t.waiters.len() > 0 {
         let w = t.waiters.remove(0) ?? break
-        if d.answer(w.from, std.json.encode(Answer { messages: [Said { who: "You", text: text.clone() }], now: situation(mut s) })) {
+        if d.answer(w.from, std.json.encode(Answer { messages: [heard.clone()], now: situation(mut s) })) {
             t.agent_seen = now
             t.agent_asked = true
             return
         }
     }
     if t.server.is_none() {
-        t.unread.push(text.clone())
+        t.unread.push(move heard)
         return
     }
     t.ask(mut s, "", jobs)
 }
 
+/// Who she is and how she writes, and what happened long ago.
+priv fn Talk.rules(t: Talk, s: State) -> str {
+    let out = "${t.persona}\n\n${tag_rules(t.faces, t.gestures)}"
+    let changed = s.settings.character.told()
+    if changed != "" { out.push("\n\nThese wishes of Darling come before what is said above:\n$changed") }
+    if s.story != "" { out.push("\n\nYour diary of what happened earlier:\n${s.story}") }
+    out
+}
+
+/// A line as agents get it, with the whole path of its picture.
+priv fn Talk.for_agent(t: Talk, l: Line) -> Said {
+    Said { who: match l.who { .You => "You", .Femme => "Femme" }, text: plain(l.text, t.tags), picture: if l.picture == "" { "" } else { "${t.pictures}/${l.picture}" } }
+}
+
+/// Tells the chat server that its answer isn't needed.
+priv fn Talk.call_off(mut t: Talk, jobs: std.sync.Channel<Job>) {
+    if !t.asked && !t.streaming { return }
+    let _ = jobs.try_send(.Stop { turn: t.turn })
+    t.turn += 1
+    t.asked = false
+    t.streaming = false
+}
+
+/// Ends her answer where it is.
+pub fn Talk.stop(mut t: Talk, mut s: State, jobs: std.sync.Channel<Job>, now: u64) {
+    t.call_off(jobs)
+    t.agent_asked = false
+    if t.speaking {
+        t.speech.raw = t.speech.raw[..t.speech.at].clone()
+        t.speech.whole = true
+        t.finish(mut s, now)
+        if s.log[s.log.len() - 1].text.trim() == "" { let _ = try s.log.pop() }
+    }
+    t.give_back(mut s)
+}
+
+/// Puts the replaced answer back when no other one came.
+priv fn Talk.give_back(mut t: Talk, mut s: State) {
+    while move (try t.spare.pop()) is .Ok(l) { s.log.push(move l) }
+}
+
+/// Whether the chat server can write her last line anew.
+pub fn Talk.can_redo(t: Talk, s: State) -> bool {
+    t.server is .Some(_) && !t.asked && !t.speaking && s.log.len() > 0 && s.log[s.log.len() - 1].who is .Femme
+}
+
+/// Asks for another answer in place of the last one.
+pub fn Talk.again(mut t: Talk, mut s: State, jobs: std.sync.Channel<Job>, now: u64) {
+    t.finish(mut s, now)
+    if !t.can_redo(s) { return }
+    let old = move (try s.log.pop()).ok() ?? return
+    let first = s.log.len() == 0 || s.log[s.log.len() - 1].who is .Femme
+    let event = if first { "Say one short thing to Darling first. Not this again: ${old.text}" } else { "" }
+    t.spare.push(move old)
+    t.trouble = ""
+    t.active_at = now
+    t.ask(mut s, event, jobs)
+}
+
+/// Forgets the conversation; who she is and what she remembers stays.
+pub fn Talk.clear(mut t: Talk, mut s: State, jobs: std.sync.Channel<Job>) {
+    t.call_off(jobs)
+    t.speaking = false
+    t.agent_asked = false
+    t.prompted = false
+    t.chapter = .None
+    t.chapter_after = 0
+    t.trouble = ""
+    t.spare.clear()
+    t.unread.clear()
+    for l in s.log { if !l.thumb.image.is_none() { s.dropped.push(l.thumb.image) } }
+    s.log.clear()
+    s.story = ""
+    s.told = 0
+    s.seen_name = ""
+    s.seen.clear()
+    s.picked = .None
+    s.copied = .None
+}
+
+/// Has the oldest lines put into the story, when it is time and nothing else is going on.
+pub fn Talk.write_story(mut t: Talk, s: State, jobs: std.sync.Channel<Job>) {
+    if t.asked || t.speaking || t.chapter is .Some(_) || s.log.len() < t.chapter_after { return }
+    let .Some(server) = t.server else { return }
+    let end = s.chapter() ?? return
+    let lines = std.text.join([t.line_of(s.log[i]) for i in s.told..end], "\n")
+    t.chapter = .Some(end)
+    t.chapter_turn += 1
+    let _ = jobs.try_send(.Story { turn: t.chapter_turn, urgent: end >= s.told + CHAPTER * 2, server: server.clone(), messages: story_messages(s.story, lines) })
+}
+
+priv fn Talk.line_of(t: Talk, l: Line) -> str {
+    let who = match l.who { .You => "Darling", .Femme => "Femme" }
+    "$who: ${plain(l.text, t.tags)}${if l.picture != "" { " (sent a picture)" } else { "" }}"
+}
+
 /// Asks the chat server for her next line. `event` is what happened when it isn't a message.
 priv fn Talk.ask(mut t: Talk, mut s: State, event: str, jobs: std.sync.Channel<Job>) {
     let .Some(server) = t.server else { return }
-    let messages: Vec<chat_api.Message> = [chat_api.Message { role: "system", content: "${t.persona}\n\n${tag_rules(t.faces, t.gestures)}\n\n${situation(mut s)}" }]
-    let from = if s.log.len() > CONTEXT { s.log.len() - CONTEXT } else { 0 }
-    for i in from..s.log.len() {
-        messages.push(chat_api.Message { role: match s.log[i].who { .You => "user", .Femme => "assistant" }, content: s.log[i].raw.clone() })
+    let messages: Vec<chat_api.Message> = [chat_api.Message { role: "system", content: "${t.rules(s)}\n\n${situation(mut s)}" }]
+    for i in s.first_sent()..s.log.len() {
+        let pictured = s.log[i].picture != ""
+        let fresh = pictured && s.log[i].picture == s.seen_name && s.log.len() - i <= SEES
+        messages.push(chat_api.Message {
+            role: match s.log[i].who { .You => "user", .Femme => "assistant" }
+            content: if pictured { "${s.log[i].raw} (Darling sent a picture${if fresh { "" } else { "; it is no longer in view" }}.)".trim().clone() } else { s.log[i].raw.clone() }
+            picture: if fresh { s.seen.clone() } else { [] }
+        })
     }
     if event != "" { messages.push(chat_api.Message { role: "user", content: "($event)" }) }
-    t.asked = jobs.try_send(.Talk { server: server.clone(), messages: move messages }) is .Ok(_)
+    t.turn += 1
+    t.asked = jobs.try_send(.Talk { turn: t.turn, server: server.clone(), messages: move messages }) is .Ok(_)
 }
 
 /// Lets her speak first because of `event`, once until the person writes again.
@@ -237,7 +404,12 @@ priv fn Talk.start(mut t: Talk, mut s: State, raw: str, whole: bool, now: u64) {
 /// A piece from the chat server.
 pub fn Talk.take(mut t: Talk, mut s: State, part: Part, now: u64) {
     match part {
-        .Text { text } => {
+        .Text { turn, .. } | .Done { turn } | .Failed { turn, .. } => if turn != t.turn { return }
+        _ => {}
+    }
+    match part {
+        .Text { text, .. } => {
+            t.spare.clear()
             if t.streaming {
                 t.speech.raw.push(text)
             } else {
@@ -245,16 +417,28 @@ pub fn Talk.take(mut t: Talk, mut s: State, part: Part, now: u64) {
                 t.streaming = true
             }
         }
-        .Done => {
+        .Done { .. } => {
+            t.give_back(mut s)
             t.asked = false
             t.streaming = false
             t.speech.whole = true
         }
-        .Failed { text } => {
+        .Failed { text, .. } => {
+            t.give_back(mut s)
             t.asked = false
             t.streaming = false
             t.speech.whole = true
             t.trouble = text.clone()
+        }
+        .Story { turn, text } => if turn == t.chapter_turn && t.chapter is .Some(end) {
+            t.chapter = .None
+            let story = plain(text, t.tags).trim().clone()
+            if story == "" {
+                t.chapter_after = s.log.len() + 4
+            } else {
+                s.story = move story
+                s.told = end
+            }
         }
         _ => {}
     }
@@ -332,7 +516,7 @@ priv fn Talk.do_now(mut t: Talk, mut s: State, mut actor: live2d.Actor, order: O
         }
         .Wait { seconds: _ } => {
             t.agent_asked = true
-            let messages: Vec<Said> = [Said { who: "You", text: m.clone() } for m in t.unread]
+            let messages: Vec<Said> = t.unread.clone()
             t.unread.clear()
             Answer { messages, now: situation(mut s) }
         }
@@ -342,11 +526,11 @@ priv fn Talk.do_now(mut t: Talk, mut s: State, mut actor: live2d.Actor, order: O
         }
         .Forget { text } => if s.heart.forget(text) == 0 { refusal("nothing she remembers has these words") } else { Answer {} }
         .History { count } => {
-            let all: Vec<Said> = [Said { who: l.who.clone(), text: plain(l.text, t.tags) } for l in said(s.log)]
+            let all: Vec<Said> = [t.for_agent(l) for l in s.log]
             let from = if all.len() > count { all.len() - count } else { 0 }
             Answer { messages: all[from..all.len()].to_vec() }
         }
-        .State => Answer { faces: t.faces.clone(), motions: t.motions.clone(), view: if s.camera.full_body { "full" } else { "close" }, persona: "${t.persona}\n\n${tag_rules(t.faces, t.gestures)}", now: "It is ${s.clock}. ${s.heart.told()}" }
+        .State => Answer { faces: t.faces.clone(), motions: t.motions.clone(), view: if s.camera.full_body { "full" } else { "close" }, persona: t.rules(s), now: "It is ${s.clock}. ${s.heart.told()}" }
     }
 }
 
@@ -395,12 +579,14 @@ pub fn Talk.go_on(mut t: Talk, mut s: State, mut actor: live2d.Actor, mut d: doo
         t.face_until = 0
         actor.wear(.None)
     }
+    s.answering = t.asked || t.agent_asked || t.speaking
+    s.can_redo = t.can_redo(s)
     s.status = if t.trouble != "" {
         "AI failed: ${t.trouble}"
     } else if (t.asked || t.agent_asked) && !t.speaking {
         "Femme is typing…"
     } else if t.server.is_none() && t.waiters.len() == 0 && (t.agent_seen == 0 || now - t.agent_seen > AGENT_NS) {
-        "No AI connected. Add one in Settings."
+        if s.settings.api.key != "" && s.settings.api.model == "" { "Choose a model in Settings." } else { "No AI connected. Add one in Settings." }
     } else {
         ""
     }

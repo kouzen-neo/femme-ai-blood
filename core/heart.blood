@@ -18,7 +18,14 @@ pub struct Heart {
 
 /// Everything the program keeps for the next start, besides the chat and the view.
 @derive(std.Json)
-pub struct Kept { heart: Heart = Heart {}, music: bool = false }
+pub struct Kept {
+    heart: Heart = Heart {}
+    music: bool = false
+    /// What happened before the lines that the chat server still gets whole.
+    story: str = ""
+    /// How many lines at the end are not in `story` yet.
+    fresh: u64 = 1_000_000
+}
 
 /// Seconds until a full glass too many is slept off.
 const SOBER: f32 = 1800.0
@@ -55,6 +62,13 @@ pub fn Heart.pass(mut h: Heart, seconds: f32) {
     h.strength = std.f32.clamp(h.strength - seconds / lasting(h.feeling), 0.0, 1.0)
     if h.strength <= 0.0 { h.feeling = .Calm }
     h.drunk = std.f32.clamp(h.drunk - seconds / SOBER, 0.0, 1.0)
+}
+
+/// A fresh start: sober and without a mood. What she remembers stays.
+pub fn Heart.calm(mut h: Heart) {
+    h.feeling = .Calm
+    h.strength = 0.0
+    h.drunk = 0.0
 }
 
 /// Something small that touches her. A light feeling only wears a heavy one down.

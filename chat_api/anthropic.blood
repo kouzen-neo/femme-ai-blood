@@ -1,0 +1,70 @@
+/// What is different in the Claude API.
+namespace chat_api
+
+const ANTHROPIC: str = "https://api.anthropic.com/v1"
+const ANTHROPIC_VERSION: str = "2026-10-21"
+/// Room for the answer and for the thinking before it.
+const ANTHROPIC_MAX: u32 = 16_000
+
+priv struct ClaudeAsk { system: str, messages: Vec<Message> }
+
+@derive(std.Json)
+priv struct ClaudeDelta { text: Option<str>, stop_reason: Option<str> }
+
+@derive(std.Json)
+priv struct ClaudeEvent { delta: Option<ClaudeDelta>, error: Option<Fault> }
+
+/// System text stands apart, no message may be empty and the person has to begin.
+priv fn claude_ask(messages: Vec<Message>) -> ClaudeAsk {
+    let system: Vec<str> = []
+    let talk: Vec<Message> = []
+    for m in messages {
+        if m.content.trim() == "" { continue }
+        if m.role == "system" {
+            system.push(m.content.clone())
+            continue
+        }
+        if talk.len() == 0 && m.role != "user" { talk.push(Message { role: "user", content: "(The conversation goes on.)" }) }
+        talk.push(m.clone())
+    }
+    ClaudeAsk { system: std.text.join(system, "\n\n"), messages: move talk }
+}
+
+fn claude_json(model: str, messages: Vec<Message>) -> str {
+    let ask = claude_ask(messages)
+    "{\"model\":${std.json.encode(model)},\"max_tokens\":$ANTHROPIC_MAX,\"system\":${std.json.encode(ask.system)},\"messages\":[${messages_json(ask.messages, .Anthropic)}],\"stream\":true}"
+}
+
+/// The text one stream event adds.
+fn claude_piece(data: str) -> str fails { Problem } {
+    let event = std.json.decode<ClaudeEvent>(data) catch { e => fail Problem { text: "unreadable reply: ${e.format()}" } }
+    if event.error is .Some(e) { fail Problem { text: e.message.clone() } }
+    if event.delta is .Some(delta) {
+        if delta.stop_reason is .Some(why) && why == "refusal" { fail Problem { text: "the model declined to answer" } }
+        if delta.text is .Some(text) { return text.clone() }
+    }
+    ""
+}
+
+test "the system text stands apart and the person begins" {
+    let ask = claude_ask([Message { role: "system", content: "be kind" }, Message { role: "assistant", content: "hello" }, Message { role: "assistant", content: " " }, Message { role: "user", content: "hi" }])
+    assert ask.system == "be kind"
+    assert [m.role.clone() for m in ask.messages] == ["user", "assistant", "user"]
+}
+
+test "a reply from Claude arrives in pieces" {
+    provide { http.Client.Stub(.empty()) } {
+        http.ClientStubCtrl.on_post("/v1/messages", 200, "event: message_start\ndata: {\"type\":\"message_start\",\"message\":{\"id\":\"x\"}}\n\nevent: content_block_delta\ndata: {\"type\":\"content_block_delta\",\"index\":0,\"delta\":{\"type\":\"thinking_delta\",\"thinking\":\"hm\"}}\n\nevent: content_block_delta\ndata: {\"type\":\"content_block_delta\",\"index\":1,\"delta\":{\"type\":\"text_delta\",\"text\":\"ha\"}}\n\nevent: content_block_delta\ndata: {\"type\":\"content_block_delta\",\"index\":1,\"delta\":{\"type\":\"text_delta\",\"text\":\"lo\"}}\n\nevent: message_delta\ndata: {\"type\":\"message_delta\",\"delta\":{\"stop_reason\":\"end_turn\"}}\n\nevent: message_stop\ndata: {\"type\":\"message_stop\"}\n\n")
+        let got = ""
+        stream(Server { kind: .Anthropic, url: "", model: "m", key: "k" }, [Message { role: "user", content: "hi" }]) { t =>
+            got.push(t)
+            true
+        }?
+        assert got == "halo"
+    }
+}
+
+test "a refusal and a fault in the stream are told" {
+    assert (try claude_piece("{\"delta\":{\"stop_reason\":\"refusal\"}}")) is .Err(e) && e.text == "the model declined to answer"
+    assert (try claude_piece("{\"type\":\"error\",\"error\":{\"message\":\"Overloaded\"}}")) is .Err(e) && e.text == "Overloaded"
+}

@@ -31,7 +31,7 @@ pub fn main() -> u8 needs { std.sys.Env, std.sys.Fs, std.sys.Stdio } {
     let given = if args.len() > 0 { args[0].clone() } else { "" }
     // a chat server on this computer or the home network has no certificate
     let policy = http.ClientReactorConfig { allow_http: true, allow_private_ips: true }
-    provide { std.sys.Host, std.tasks.PoolTasks, tls.awslc.Sys, tls.awslc.Live, http.DnsLookup, http.Client.Reactor(policy), ui.WindowHost, vulkan.Driver } {
+    provide { std.sys.Host, std.tasks.PoolTasks, tls.awslc.Sys, tls.awslc.Live, http.DnsLookup, http.Client.Reactor(policy), Layer, ui.WindowHost, vulkan.Driver } {
         match (try open_window(f, given)) {
             .Ok(_) => 0
             .Err(e) => {
@@ -42,7 +42,7 @@ pub fn main() -> u8 needs { std.sys.Env, std.sys.Fs, std.sys.Stdio } {
     }
 }
 
-priv fn open_window(f: femme_core.Places.Files, given: str) needs { std.sys.Env, std.sys.Fs, std.sys.Clock, std.sys.Net, std.sys.Unix, std.sys.Process, std.tasks.Tasks, http.Client, ui.WindowHost, vulkan.Driver } fails { live2d_load.Problem } {
+priv fn open_window(f: femme_core.Places.Files, given: str) needs { std.sys.Env, std.sys.Fs, std.sys.Clock, std.sys.Net, std.sys.Unix, std.sys.Process, std.tasks.Tasks, http.Client, Layer, ui.WindowHost, vulkan.Driver } fails { live2d_load.Problem } {
     let settings = femme_core.read_settings(f)?
     if given != "" { settings.femme = given.clone() }
     if settings.femme == "" { fail live2d_load.Problem { text: "write the path of Femme.model3.json as \"femme\" in ${f.settings}" } }
@@ -50,15 +50,20 @@ priv fn open_window(f: femme_core.Places.Files, given: str) needs { std.sys.Env,
     defer std.sync.Channel.release(move jobs)
     let parts = std.sync.Channel.unbounded<femme_core.Part>()
     defer std.sync.Channel.release(move parts)
-    let music = std.sync.Channel.unbounded<bool>()
+    let errands = std.sync.Channel.unbounded<femme_core.Errand>()
+    defer std.sync.Channel.release(move errands)
+    let music = std.sync.Channel.unbounded<u32>()
     defer std.sync.Channel.release(move music)
     scope {
         let worker = fork { femme_core.work(jobs, parts) }
         let band = fork { play_music(music) }
-        let shown = try show(settings, f, jobs, parts, music)
+        let fetcher = fork { fetch(errands, parts) }
+        let shown = try show(settings, f, jobs, parts, errands, music)
+        std.sync.Channel.close(errands)
         std.sync.Channel.close(jobs)
         std.sync.Channel.close(music)
         std.tasks.Task.cancel(move band)
+        std.tasks.Task.cancel(move fetcher)
         std.tasks.Task.cancel(move worker)
         shown?
     }

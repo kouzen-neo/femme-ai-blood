@@ -1,4 +1,4 @@
-/// Streaming chat with any server that speaks the OpenAI chat completions API.
+/// Streaming chat with Gemini, Claude and any server that speaks the OpenAI chat completions API.
 Package {
     name: "chat_api"
     src: "."

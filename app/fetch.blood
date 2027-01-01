@@ -1,0 +1,59 @@
+/// Fetches pictures for the conversation, from a file or from what was copied.
+namespace femme
+
+const PICTURE_MOST: u64 = 60_000_000
+
+priv fn run(program: str, args: Vec<str>) -> Option<Vec<u8>> needs { std.sys.Process } {
+    let command = std.sys.command(program)
+    command.args = args.clone()
+    let out = (try std.sys.run_bytes(command, PICTURE_MOST)).ok() ?? return .None
+    if out.status == .Code(0) && !out.truncated { .Some(out.stdout.clone()) } else { .None }
+}
+
+/// Whether the program is installed at all.
+priv fn there(program: str) -> bool needs { std.sys.Process } { run(program, ["--version"]) is .Some(_) }
+
+/// The path of a picture the person picked; empty when they changed their mind.
+priv fn choose() -> Option<str> needs { std.sys.Process } {
+    let kinds = "*.png *.jpg *.jpeg *.webp *.gif *.bmp"
+    let out: Vec<u8> = if there("zenity") {
+        run("zenity", ["--file-selection", "--title=Send a picture", "--file-filter=Pictures | $kinds"]) ?? []
+    } else if there("kdialog") {
+        run("kdialog", ["--title", "Send a picture", "--getopenfilename", ".", kinds.clone()]) ?? []
+    } else {
+        return .None
+    }
+    .Some((std.text.from_utf8_lossy(out)).trim_end().clone())
+}
+
+/// A copied picture, on Wayland or X11.
+priv fn copied() -> Option<Vec<u8>> needs { std.sys.Process } {
+    for kind in ["image/png", "image/jpeg", "image/webp"] {
+        for (program, args) in [("wl-paste", "--no-newline --type"), ("xclip", "-selection clipboard -o -t")] {
+            let all: Vec<str> = [a.clone() for a in args.split(" ")]
+            all.push(kind.clone())
+            if run(program, all) is .Some(bytes) && bytes.len() > 0 { return .Some(bytes.clone()) }
+        }
+    }
+    .None
+}
+
+priv fn made(bytes: [u8]) -> femme_core.Part {
+    match move (try femme_core.photo(bytes)) { .Ok(p) => .Photo { photo: move p }, .Err(e) => .NoPhoto { text: "Not sent: ${e.text}" } }
+}
+
+/// Does each errand for a picture until `errands` closes.
+pub fn fetch(errands: std.sync.Channel<femme_core.Errand>, parts: std.sync.Channel<femme_core.Part>) needs { std.sys.Process, std.sys.Fs } {
+    while (try errands.recv()) is .Ok(errand) {
+        match errand {
+            .Picture => match choose() {
+                .Some(path) => if path != "" {
+                    let _ = parts.try_send(match (try std.sys.Fs.read(path)) { .Ok(bytes) => made(bytes), .Err(_) => .NoPhoto { text: "The file can't be read." } })
+                }
+                .None => { let _ = parts.try_send(.NoPhoto { text: "Install zenity to choose a file, or paste a picture with Ctrl+V." }) }
+            }
+            .Paste => if copied() is .Some(bytes) { let _ = parts.try_send(made(bytes)) }
+            .Copy { .. } => {}
+        }
+    }
+}

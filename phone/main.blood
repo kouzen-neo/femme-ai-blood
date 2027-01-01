@@ -11,17 +11,22 @@ pub fn load(vm: u64, reserved: u64) -> i32 {
 }
 
 /// What the threads share.
-pub struct Wires { jobs: std.sync.Channel<femme_core.Job>, parts: std.sync.Channel<femme_core.Part>, music: std.sync.Channel<bool> }
+pub struct Wires { jobs: std.sync.Channel<femme_core.Job>, parts: std.sync.Channel<femme_core.Part>, music: std.sync.Channel<u32>, errands: std.sync.Channel<i32> }
+
+/// What the activity is sent for.
+const PICK: i32 = 1
+const COPY: i32 = 2
 
 pub struct Line { wires: std.sync.Shared<Wires> }
 
 priv fn hang_up(move l: Line) {
     let Line { wires } = move l
     std.sync.Shared.release_with(move wires) { move w =>
-        let Wires { jobs, parts, music } = move w
+        let Wires { jobs, parts, music, errands } = move w
         std.sync.Channel.release(move jobs)
         std.sync.Channel.release(move parts)
         std.sync.Channel.release(move music)
+        std.sync.Channel.release(move errands)
     }
 }
 
@@ -39,7 +44,7 @@ priv fn keep_line(move l: Line) -> u64 {
 @export("Java_io_github_kouzen_femme_MainActivity_open")
 pub fn open_line(env: u64, class: u64) -> u64 {
     let _ = (env, class)
-    keep_line(Line { wires: std.sync.Shared.new(Wires { jobs: std.sync.Channel.unbounded(), parts: std.sync.Channel.unbounded(), music: std.sync.Channel.unbounded() }) })
+    keep_line(Line { wires: std.sync.Shared.new(Wires { jobs: std.sync.Channel.unbounded(), parts: std.sync.Channel.unbounded(), music: std.sync.Channel.unbounded(), errands: std.sync.Channel.unbounded() }) })
 }
 
 @export("Java_io_github_kouzen_femme_MainActivity_share")
@@ -78,6 +83,25 @@ pub fn play(env: u64, class: u64, line: u64) {
         provide { AAudio } { std.sync.Shared.with(l.wires) { w => play_music(w.music) } }
         hang_up(move l)
     }
+}
+
+/// Waits for the next errand; 0 when there will be none any more.
+@export("Java_io_github_kouzen_femme_MainActivity_errand")
+pub fn errand(env: u64, class: u64, line: u64) -> i32 {
+    let _ = (env, class)
+    let taken = std.hot.try_box_take<Line>(line)
+    let .Some(l) = move taken else { return 0 }
+    let what = std.sync.Shared.with(l.wires) { w => (try w.errands.recv()).ok() ?? 0 }
+    if what == 0 {
+        // nobody asks again
+        hang_up(move l)
+        return 0
+    }
+    if move std.hot.try_box_put<Line>(line, move l) is .Some(back) {
+        hang_up(move back)
+        return 0
+    }
+    what
 }
 
 @export("blood_android_open")

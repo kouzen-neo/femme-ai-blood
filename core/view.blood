@@ -37,6 +37,7 @@ fn main_button() -> ui.Style {
 fn field_style() -> ui.Style { ui.Style { bg: .Some(ink(FIELD)), radius: 8.0, pad: ui.Insets.xy(12.0, 10.0), font: body_font() } }
 
 pub fn draw(s: State, mut v: ui.View<Msg>) {
+    if s.companion { return companion(s, mut v) }
     let p = s.places()
     let root = v.style(ui.Style { bg: .Some(ink(BACK)) })
     v.stack("window", ui.Box { w: .Fill, h: .Fill, style: root }) { mut v =>
@@ -69,20 +70,31 @@ priv fn content(s: State, p: Places, mut v: ui.View<Msg>) {
 
 priv fn stage(s: State, p: Places, mut v: ui.View<Msg>) {
     v.stack("stage", ui.Box { w: .Fixed(p.stage_w), h: .Fixed(p.stage_h) }) { mut v =>
-        v.on_drag { ev => match ev.kind {
-            .Start => .None
-            .Move => .Some(Msg.Held { dx: ev.dx, dy: ev.dy })
-            .End => .Some(if std.f32.abs(ev.dx) + std.f32.abs(ev.dy) < CLICK { Msg.Touch { x: ev.x - ev.rect.x, y: ev.y - ev.rect.y } } else { Msg.LetGo })
-            .Cancel => .Some(Msg.LetGo)
-        } }
+        hold(mut v)
         if !s.picture.is_none() { v.image("femme", ui.Size { w: p.stage_w, h: p.stage_h }, s.picture) }
         v.row("tools", ui.Box { w: .Fill, h: .Hug, pad: ui.Insets.all(PAD), gap: 10.0, align: .Center }) { mut v =>
             let quiet = v.style(quiet_button())
             v.button_styled("view", if s.camera.full_body { "Close up" } else { "Full body" }, quiet, .View)
             v.button_styled("music", if s.music { "Music on" } else { "Music off" }, quiet, .Music)
+            if !s.touch_screen && p.stage_w > 440.0 { v.button_styled("companion", "Companion", quiet, .Companion) }
             if !s.form.open { v.button_styled("settings", "Settings", quiet, .Settings) }
         }
     }
+    on_her(mut v)
+}
+
+/// Dragging her, and a click without a drag.
+fn hold(mut v: ui.View<Msg>) {
+    v.on_drag { ev => match ev.kind {
+        .Start => .None
+        .Move => .Some(Msg.Held { dx: ev.dx, dy: ev.dy })
+        .End => .Some(if std.f32.abs(ev.dx) + std.f32.abs(ev.dy) < CLICK { Msg.Touch { x: ev.x - ev.rect.x, y: ev.y - ev.rect.y } } else { Msg.LetGo })
+        .Cancel => .Some(Msg.LetGo)
+    } }
+}
+
+/// The wheel and a double click on her.
+fn on_her(mut v: ui.View<Msg>) {
     v.on_input_masked(ui.InputMask.of(.Wheel).with(.Down)) { move e => match e.kind {
         .Wheel { dy, .. } => .Send(Msg.Zoom { times: std.f32.exp(-dy * WHEEL), x: e.x, y: e.y })
         .Down { button: .Left, clicks: 2 } => .Send(Msg.Twice { x: e.x, y: e.y })
@@ -93,30 +105,65 @@ priv fn stage(s: State, p: Places, mut v: ui.View<Msg>) {
 priv fn chat(s: State, p: Places, mut v: ui.View<Msg>) {
     v.col("chat", ui.Box { w: .Fixed(p.chat_w), h: .Fixed(p.chat_h), pad: ui.Insets.all(PAD), gap: 12.0 }) { mut v =>
         v.scroll("log", ui.Box { w: .Fill, h: .Fill, gap: 16.0 }) { mut v =>
-            for i in 0..s.log.len() { bubble(s.log[i], i, mut v) }
+            for i in 0..s.log.len() { bubble(s, i, mut v) }
         }
-        let status = if s.status != "" { s.status.clone() } else { s.heart.label() }
-        if status != "" {
-            let small = v.style(ui.Style { font: ui.Font.sized(13.0, ui.FACE_REGULAR), color: .Some(ink(MUTED)) })
-            v.text("status", status, small)
+        let small = v.style(ui.Style { font: ui.Font.sized(13.0, ui.FACE_REGULAR), color: .Some(ink(MUTED)) })
+        let status = if s.attach_trouble != "" { s.attach_trouble.clone() } else if s.status != "" { s.status.clone() } else { s.heart.label() }
+        if status != "" { v.text("status", status, small) }
+        if s.attached.len() > 0 {
+            v.row("attached", ui.Box { w: .Fill, h: .Hug, gap: 10.0, align: .Center }) { mut v =>
+                v.image("photo", s.attached[0].thumb.size(72.0), s.attached[0].thumb.image)
+                v.button_styled("detach", "Remove", v.style(quiet_button()), .Detach)
+            }
         }
-        v.row("entry", ui.Box { w: .Fill, h: .Hug, gap: 10.0, align: .Center }) { mut v =>
-            let box = v.style(field_style())
-            v.field("text", "Write a message", s.draft, ui.FieldSpec { h: .Fixed(42.0), style: box }) { move text => Msg.Typed { text: move text } }
-            v.on_key(.Enter, ui.Mods {}, .Send)
-            let go = v.style(main_button())
-            v.button_styled("send", "Send", go, .Send)
+        v.row("entry", ui.Box { w: .Fill, h: .Hug, gap: 8.0, align: .Center }) { mut v =>
+            v.button_styled("attach", "+", v.style(ui.Style { font: ui.Font.sized(18.0, ui.FACE_REGULAR), pad: ui.Insets.xy(13.0, 8.0), radius: 8.0, ..quiet_button() }), .Attach)
+            entry_field(s, mut v)
         }
     }
 }
 
-priv fn bubble(l: Line, i: u64, mut v: ui.View<Msg>) {
+/// The message field and its button, which ends the answer while there is nothing to send.
+fn entry_field(s: State, mut v: ui.View<Msg>) {
+    let box = v.style(ui.Style { font: text_font(s), ..field_style() })
+    v.field("text", "Write a message", s.draft, ui.FieldSpec { h: .Fixed(42.0), style: box }) { move text => Msg.Typed { text: move text } }
+    v.on_key(.Enter, ui.Mods {}, .Send)
+    // Ctrl is `cmd` here; the phone's own field pastes by itself
+    if !s.touch_screen { v.on_key(ui.KeyIn.Char { ch: 'v' }, ui.Mods { cmd: true }, .Paste) }
+    let go = v.style(main_button())
+    if s.answering && s.draft.trim() == "" && s.attached.len() == 0 {
+        v.button_styled("stop", "Stop", go, .Stop)
+    } else {
+        v.button_styled("send", "Send", go, .Send)
+    }
+}
+
+fn text_font(s: State) -> ui.Font { ui.Font.sized(s.settings.text_size, ui.FACE_REGULAR) }
+
+/// The longest side of a picture in the conversation, in points.
+const PICTURE: f32 = 220.0
+
+priv fn bubble(s: State, i: u64, mut v: ui.View<Msg>) {
+    let last = i + 1 == s.log.len()
     v.col_ix(i, ui.Box { w: .Fill, h: .Hug, gap: 4.0 }) { mut v =>
         let name = v.style(ui.Style { font: ui.Font.sized(13.0, ui.FACE_MEDIUM), color: .Some(ink(MUTED)) })
-        v.text("who", match l.who { .You => "You", .Femme => "Femme" }, name)
-        let text = v.style(ui.Style { font: body_font(), color: .Some(ink(TEXT)) })
+        v.text("who", match s.log[i].who { .You => "You", .Femme => "Femme" }, name)
         v.col("text", ui.Box { w: .Fill, h: .Hug, gap: 4.0 }) { mut v =>
-            for n in 0..l.lines.len() { v.col_ix(n, ui.Box { h: .Hug }) { mut v => v.text("line", l.lines[n], text) } }
+            if s.log[i].thumb.w > 0 { v.image("photo", s.log[i].thumb.size(PICTURE), s.log[i].thumb.image) }
+            else if s.log[i].picture != "" { v.text("photo", "Picture", name) }
+            if s.log[i].text != "" {
+                let text = v.style(ui.Style { font: text_font(s), color: .Some(ink(TEXT)) })
+                for n in 0..s.log[i].lines.len() { v.col_ix(n, ui.Box { h: .Hug }) { mut v => v.text("line", s.log[i].lines[n], text) } }
+            }
+        }
+        v.on_click(.Pick { line: i })
+        let newest = last && s.log[i].who is .Femme && !s.answering
+        if (newest || s.picked == .Some(i)) && s.log[i].text != "" {
+            v.row("tools", ui.Box { w: .Fill, h: .Hug, gap: 14.0 }) { mut v =>
+                let word = v.style(ui.Style { bg: .Some(ui.Color.clear()), hover_bg: .Some(ui.Color.clear()), font: ui.Font.sized(13.0, ui.FACE_REGULAR), color: .Some(ink(MUTED)), hover_color: .Some(ink(TEXT)), pad: ui.Insets.xy(0.0, 6.0) })
+                v.button_styled("copy", if s.copied == .Some(i) { "Copied" } else { "Copy" }, word, .Copy { line: i })
+                if newest && s.can_redo { v.button_styled("again", "Try again", word, .Again) }
+            }
         }
     }
 }

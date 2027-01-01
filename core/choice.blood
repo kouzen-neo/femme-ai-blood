@@ -1,0 +1,96 @@
+/// The settings that are picked from a few answers.
+namespace femme_core
+
+@derive(Copy, Eq)
+pub enum Choice { Context, Summary, Language, Manner, Length, First, Hour, TextSize, Fps, Texture, Volume, Bar, Start }
+
+const CONTEXTS: [u64; 3] = [20, 40, 80]
+const LANGUAGES: [str; 3] = ["", "English", "Indonesian"]
+const MANNERS: [str; 4] = ["", "soft", "wild", "calm"]
+const LENGTHS: [str; 3] = ["", "medium", "long"]
+/// Minutes of silence; 0 is never.
+const SILENCES: [u64; 5] = [0, 4, 8, 15, 30]
+const HOURS: [str; 4] = ["", "day", "evening", "night"]
+const TEXT_SIZES: [f32; 4] = [13.0, 15.0, 17.0, 20.0]
+const RATES: [u32; 4] = [30, 60, 90, 120]
+const TEXTURES: [u32; 3] = [2048, 4096, 8192]
+const VOLUMES: [u32; 4] = [25, 50, 75, 100]
+
+pub fn Choice.labels(c: Choice) -> Vec<str> {
+    match c {
+        .Context => ["20", "40", "80"]
+        .Summary | .Bar => ["On", "Off"]
+        .Language => ["Yours", "English", "Indonesian"]
+        .Manner => ["As in the game", "Soft", "Wild", "Calm"]
+        .Length => ["Short", "Medium", "Long"]
+        .First => ["Never", "4 min", "8 min", "15 min", "30 min"]
+        .Hour => ["Real time", "Day", "Evening", "Night"]
+        .TextSize => ["Small", "Normal", "Large", "Huge"]
+        .Fps => ["30", "60", "90", "120"]
+        .Texture => ["Light", "Normal", "Best"]
+        .Volume => ["25%", "50%", "75%", "100%"]
+        .Start => ["Window", "Companion"]
+    }
+}
+
+priv fn place<T: std.Eq + std.Copy>(all: [T], what: T) -> Option<u64> {
+    for i in 0..all.len() { if all[i] == what { return .Some(i) } }
+    .None
+}
+
+priv fn named(all: [str], what: str) -> Option<u64> {
+    for i in 0..all.len() { if all[i] == what { return .Some(i) } }
+    .None
+}
+
+/// Which answer is set; `.None` when the file holds something else.
+pub fn Settings.at(s: Settings, c: Choice) -> Option<u64> {
+    match c {
+        .Context => place<u64>(CONTEXTS, s.context)
+        .Summary => .Some(if s.summary { 0 } else { 1 })
+        .Bar => .Some(if s.bar { 0 } else { 1 })
+        .Language => named(LANGUAGES, s.character.language)
+        .Manner => named(MANNERS, s.character.manner)
+        .Length => named(LENGTHS, s.character.length)
+        .First => place<u64>(SILENCES, if s.speaks_first { s.speaks_after } else { 0 })
+        .Hour => named(HOURS, s.hour)
+        .TextSize => place<f32>(TEXT_SIZES, s.text_size)
+        .Fps => place<u32>(RATES, s.fps)
+        .Texture => place<u32>(TEXTURES, s.texture)
+        .Volume => place<u32>(VOLUMES, s.volume)
+        .Start => .Some(if s.companion.start { 1 } else { 0 })
+    }
+}
+
+pub fn Settings.pick(mut s: Settings, c: Choice, at: u64) {
+    if at >= c.labels().len() { return }
+    match c {
+        .Context => s.context = CONTEXTS[at]
+        .Summary => s.summary = at == 0
+        .Bar => s.bar = at == 0
+        .Language => s.character.language = LANGUAGES[at].clone()
+        .Manner => s.character.manner = MANNERS[at].clone()
+        .Length => s.character.length = LENGTHS[at].clone()
+        .First => {
+            s.speaks_first = at > 0
+            if at > 0 { s.speaks_after = SILENCES[at] }
+        }
+        .Hour => s.hour = HOURS[at].clone()
+        .TextSize => s.text_size = TEXT_SIZES[at]
+        .Fps => s.fps = RATES[at]
+        .Texture => s.texture = TEXTURES[at]
+        .Volume => s.volume = VOLUMES[at]
+        .Start => s.companion.start = at == 1
+    }
+}
+
+test "every answer can be picked and is found again" {
+    for c in [Choice.Context, .Summary, .Language, .Manner, .Length, .First, .Hour, .TextSize, .Fps, .Texture, .Volume, .Bar, .Start] {
+        for i in 0..c.labels().len() {
+            let s = Settings {}
+            s.pick(c, i)
+            assert s.at(c) == .Some(i)
+        }
+        assert (Settings {}).at(c) is .Some(_)
+    }
+}

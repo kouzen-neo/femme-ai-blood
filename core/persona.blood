@@ -35,3 +35,32 @@ pub fn tag_rules(faces: Vec<str>, motions: Vec<str>) -> str {
 }
 
 pub fn listed(names: Vec<str>) -> str { std.text.join(names, ", ") }
+
+/// What the person set about her, as rules that come after the persona.
+pub fn Character.told(c: Character) -> str {
+    let out: Vec<str> = []
+    if c.name.trim() != "" { out.push("You call the person \"${c.name.trim()}\" instead of \"Darling\"; wherever these notes say Darling, that is them.") }
+    match c.language {
+        "" => {}
+        _ => out.push("Always answer in ${c.language}, whatever language they write in.")
+    }
+    match c.manner {
+        "soft" => out.push("These days you are gentler than usual: more care and tenderness, less teasing.")
+        "wild" => out.push("These days you are wilder than usual: louder, more daring, full of bets and jokes.")
+        "calm" => out.push("These days you are calmer than usual: relaxed, attentive, with dry humour and few outbursts.")
+        _ => {}
+    }
+    match c.length {
+        "medium" => out.push("Answer in three to five sentences unless one is enough.")
+        "long" => out.push("Take your time: answer in one or two full paragraphs when there is something to tell.")
+        _ => {}
+    }
+    if c.notes.trim() != "" { out.push("Darling also wants this from you: ${c.notes.trim()}") }
+    std.text.join(out, "\n")
+}
+
+test "only what was changed is told" {
+    assert (Character {}).told() == ""
+    let c = Character { name: " Kou ", length: "long" }
+    assert c.told().contains("\"Kou\"") && c.told().contains("paragraphs")
+}

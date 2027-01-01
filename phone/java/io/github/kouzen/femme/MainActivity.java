@@ -1,8 +1,17 @@
 package io.github.kouzen.femme;
 
 import android.app.Activity;
+import android.content.ActivityNotFoundException;
+import android.content.ClipData;
+import android.content.ClipboardManager;
+import android.content.Intent;
 import android.content.res.AssetManager;
+import android.graphics.Bitmap;
+import android.graphics.ImageDecoder;
+import android.net.Uri;
+import android.os.Build;
 import android.os.Bundle;
+import android.provider.MediaStore;
 import android.system.ErrnoException;
 import android.system.Os;
 import java.io.File;
@@ -10,16 +19,20 @@ import java.io.FileOutputStream;
 import java.io.IOException;
 import java.io.InputStream;
 import java.io.OutputStream;
+import java.nio.charset.StandardCharsets;
+import java.nio.file.Files;
 import org.bloodlang.ui.BloodView;
 
-/** Puts Femme's files where the library reads them and hands it a view and two threads. */
+/** Puts Femme's files where the library reads them and hands it a view and two threads. A third one brings what the library wants from Android. */
 public final class MainActivity extends Activity {
     private static native long open(); // the first line to the shared channels
     private static native long share(long line);
     private static native void work(long line);
     private static native void play(long line);
+    private static native int errand(long line); // waits for the next one
 
-    private static final int OUT_OF_SIGHT = 1, IN_SIGHT = 2;
+    private static final int OUT_OF_SIGHT = 1, IN_SIGHT = 2, CHOSEN = 3;
+    private static final int PICK = 1, COPY = 2, SIDE = 1600;
     private static boolean loaded;
     private BloodView view;
 
@@ -32,10 +45,11 @@ public final class MainActivity extends Activity {
             Os.setenv("FEMME_MODEL", new File(files, "Femme/Femme.model3.json").getPath(), true);
             if (!loaded) System.loadLibrary("femme");
             loaded = true;
-            long line = open(), ears = share(line), band = share(line);
+            long line = open(), ears = share(line), band = share(line), legs = share(line);
             Os.setenv("FEMME_LINE", Long.toUnsignedString(line), true);
             new Thread(() -> work(ears), "chat").start();
             new Thread(() -> play(band), "music").start();
+            new Thread(() -> run(legs), "errands").start();
         } catch (IOException | ErrnoException e) {
             throw new IllegalStateException(e);
         }
@@ -53,6 +67,55 @@ public final class MainActivity extends Activity {
     @Override protected void onStop() {
         view.postEvent(OUT_OF_SIGHT, null);
         super.onStop();
+    }
+
+    private void run(long line) {
+        for (int what; (what = errand(line)) != 0; ) {
+            int errand = what;
+            runOnUiThread(() -> { if (errand == PICK) pick(); else if (errand == COPY) copyText(); });
+        }
+    }
+
+    private void pick() {
+        Intent ask = Build.VERSION.SDK_INT >= 33 ? new Intent(MediaStore.ACTION_PICK_IMAGES)
+            : new Intent(Intent.ACTION_GET_CONTENT).addCategory(Intent.CATEGORY_OPENABLE);
+        try {
+            startActivityForResult(ask.setType("image/*"), PICK);
+        } catch (ActivityNotFoundException e) {
+            view.postEvent(CHOSEN, null); // no picture waits there, and the library says so
+        }
+    }
+
+    @Override protected void onActivityResult(int request, int result, Intent data) {
+        super.onActivityResult(request, result, data);
+        if (request != PICK || result != RESULT_OK || data == null || data.getData() == null) return;
+        Uri from = data.getData();
+        new Thread(() -> {
+            File to = new File(getFilesDir(), "picked.jpg");
+            try (OutputStream out = new FileOutputStream(to)) {
+                // Android reads its cameras' own formats and turns the picture upright
+                Bitmap picture = ImageDecoder.decodeBitmap(ImageDecoder.createSource(getContentResolver(), from), (decoder, info, source) -> {
+                    int most = Math.max(info.getSize().getWidth(), info.getSize().getHeight());
+                    decoder.setAllocator(ImageDecoder.ALLOCATOR_SOFTWARE);
+                    if (most > SIDE) decoder.setTargetSize(Math.max(1, info.getSize().getWidth() * SIDE / most), Math.max(1, info.getSize().getHeight() * SIDE / most));
+                });
+                picture.compress(Bitmap.CompressFormat.JPEG, 92, out);
+            } catch (IOException | RuntimeException e) {
+                to.delete();
+            }
+            view.postEvent(CHOSEN, null);
+        }, "picture").start();
+    }
+
+    private void copyText() {
+        try {
+            File from = new File(getFilesDir(), "copied.txt");
+            String text = new String(Files.readAllBytes(from.toPath()), StandardCharsets.UTF_8);
+            from.delete();
+            getSystemService(ClipboardManager.class).setPrimaryClip(ClipData.newPlainText("Femme", text));
+        } catch (IOException e) {
+            android.util.Log.w("femme", "nothing was copied", e);
+        }
     }
 
     /** Copies a folder of the package once for each version of the app. */

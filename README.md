@@ -16,12 +16,22 @@ BLOOD_CC=clang blood build femme.main --release -o femme
 
 Start `femme` once; it writes `~/.config/femme/settings.json`. Put the path of `Femme.model3.json` in `femme` there. The rest is under **Settings** in the window:
 
-- **Address**, **API key** and **Model** of any server with the OpenAI chat API, such as `https://api.example.com/v1`. "Get models" lists what the server has and "Test" asks it for a word. Leave them empty to let an agent speak for Femme. The key can also come from `FEMME_API_KEY`, which is never saved.
-- the background, whether she speaks first, and what she remembers about you
+- **AI**: the provider is Gemini, Anthropic or OpenAI compatible. Gemini and Anthropic need only an **API key** and a **Model**; any other server with the OpenAI chat API also its **Address**, such as `https://api.example.com/v1`. Each provider keeps its own. "Get models" lists what the server has and "Test" asks it for a word. Leave them empty to let an agent speak for Femme. The key can also come from `FEMME_API_KEY`, which is never saved. Here is also how many messages she reads each time, and whether older ones are kept as a summary; that takes one more request for about every 20 messages.
+- **Femme**: what she calls you, more about her in your words, her character, language, length of answers, and after how much silence she speaks first
+- **Display**: text size, background, time of day in the bar, frames per second, picture quality, and whether she opens as a window or as a companion
+- **Sound**: the music and how loud it is
+- **Memory**: her mood, the conversation and what she remembers about you. Clearing the conversation keeps what she remembers.
 
-Only in the file: `fps` (60, or 120 on a fast screen) and `texture` (4096, or 2048 to save memory).
+`~/.config/femme/persona.md` says who she is and when she makes which face; the settings add to it.
 
-`~/.config/femme/persona.md` says who she is and when she makes which face.
+## Talk
+
+Send a picture with **+** (needs `zenity` or `kdialog`) or paste one with Ctrl+V (`wl-paste` or `xclip`). The model has to be able to see pictures. The newest one goes along with the next dozen messages, older ones only stay in the window. Pictures are kept in `~/.local/share/femme/pictures` as long as the conversation shows them.
+
+While she answers, **Send** turns into **Stop**. Under her last line are **Copy** and **Try again**; click any other line to copy it.
+
+**Companion** takes her out of the window and puts her on the desktop, over the other windows. Drag her to another place; she goes there when you let go. Turn the wheel to change her size, point at her to write, and double-click her to return to the window. This needs Wayland with layer-shell (Niri, Sway, Hyprland, KDE); elsewhere she gets a small window.
+
 
 Drag Femme to move her, turn the wheel over her to zoom, and double-click her to put her back. She keeps her place when the window changes size and when it opens again.
 
@@ -31,7 +41,7 @@ She also keeps, in `~/.local/share/femme/heart.json`:
 - how drunk she is; half an hour sobers her up,
 - how close you are and up to 40 short facts about you. `femme forget WORDS` drops facts.
 
-Click her head, cheek, ear, horn or tail; what she does depends on her mood, and she knows about it in her next answer. She looks at the pointer and at what you type. She may speak first when you come back or stay silent for 8 minutes. The music is made by the program and needs `pacat`, `pw-cat` or `aplay`.
+Click her head, cheek, ear, horn or tail; what she does depends on her mood, and she knows about it in her next answer. She looks at the pointer and at what you type. She may speak first when you come back or stay silent for a while. The music is made by the program and needs `pacat`, `pw-cat` or `aplay`.
 
 ## Steer her from outside
 

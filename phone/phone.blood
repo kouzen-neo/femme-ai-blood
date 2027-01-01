@@ -4,6 +4,10 @@ namespace femme_phone
 /// What the activity posts when it leaves the screen and comes back.
 const OUT_OF_SIGHT: i32 = 1
 const IN_SIGHT: i32 = 2
+/// A picture was chosen and waits in `PICKED`.
+const CHOSEN: i32 = 3
+const PICKED: str = "picked.jpg"
+const COPIED: str = "copied.txt"
 /// Pixels of one picture at most; the view keeps 16 MB of images.
 const PIXELS: f32 = 1_900_000.0
 
@@ -44,6 +48,7 @@ pub fn Phone.close(move p: Phone) needs { vulkan.Driver, std.sys.Fs, std.sys.Clo
     std.sync.Shared.with(line.wires) { w =>
         std.sync.Channel.close(w.jobs)
         std.sync.Channel.close(w.music)
+        std.sync.Channel.close(w.errands)
     }
     hang_up(move line)
 }
@@ -54,7 +59,7 @@ priv fn sixteenths(data: [u8], at: u64) -> f32 {
     (if v < 0x8000_0000 { v } else { v - 0x1_0000_0000 }).to_f32() / 16.0
 }
 
-pub fn Phone.event(mut p: Phone, handle: u64, ev: ui.engine.HostEvent, data: [u8]) -> u32 needs { vulkan.Driver, ui.WindowHost, ui.AndroidViewHost, std.sys.Fs, std.sys.Clock, std.sys.Net, std.sys.Unix } {
+pub fn Phone.event(mut p: Phone, handle: u64, ev: ui.engine.HostEvent, data: [u8]) -> u32 needs { vulkan.Driver, ui.WindowHost, ui.AndroidViewHost, std.sys.Env, std.sys.Fs, std.sys.Clock, std.sys.Net, std.sys.Unix } {
     let grabbed = false
     match ev.kind {
         ui.android.EV_EDGES => if ui.android.Edges.decode(data) is .Some(e) {
@@ -65,7 +70,7 @@ pub fn Phone.event(mut p: Phone, handle: u64, ev: ui.engine.HostEvent, data: [u8
             p.surface.inner.window.invalidate()
         }
         ui.android.EV_PINCH => p.pinch(ev, data)
-        ui.android.EV_EXTERNAL => p.sleep(ev.a == OUT_OF_SIGHT)
+        ui.android.EV_EXTERNAL => if ev.a == CHOSEN { p.take_picture() } else { p.sleep(ev.a == OUT_OF_SIGHT) }
         ui.android.EV_EDIT => match p.editor.receive_checked(p.editing, ev, data) {
             .Applied => {
                 p.state.write_field(p.editing, p.editor.value)
@@ -117,11 +122,42 @@ priv fn Phone.pinch(mut p: Phone, ev: ui.engine.HostEvent, data: [u8]) {
     p.state.gestures.push(.Zoom { times, x, y: y - p.state.top })
 }
 
+/// Files for the activity and back lie here.
+priv fn own_file(name: str) -> str needs { std.sys.Env } { "${std.sys.Env.var_non_empty("HOME") ?? "."}/$name" }
+
+/// Takes the picture that the activity has put down.
+priv fn Phone.take_picture(mut p: Phone) needs { std.sys.Env, std.sys.Fs } {
+    let path = own_file(PICKED)
+    let bytes = (try std.sys.Fs.read(path)).ok() ?? []
+    std.sys.Fs.remove(path) ?? ()
+    match move (try femme_core.photo(bytes)) {
+        .Ok(photo) => p.state.attach(move photo)
+        .Err(e) => p.state.attach_trouble = "Not sent: ${e.text}"
+    }
+    p.surface.inner.window.invalidate()
+}
+
+/// Sends the activity for what only it can do.
+priv fn Phone.run_errands(mut p: Phone) needs { std.sys.Env, std.sys.Fs } {
+    for errand in p.state.errands {
+        let what = match errand {
+            .Picture => PICK
+            .Copy { text } => {
+                if (try std.sys.Fs.write(own_file(COPIED), std.bytes.of_str(text))) is .Err(_) { continue }
+                COPY
+            }
+            .Paste => continue
+        }
+        std.sync.Shared.with(p.line.wires) { w => { let _ = w.errands.try_send(what) } }
+    }
+    p.state.errands.clear()
+}
+
 /// Out of sight nothing is drawn and the music stops.
 priv fn Phone.sleep(mut p: Phone, asleep: bool) {
     p.asleep = asleep
-    for i in 0..p.scenes.len() { p.scenes[i].playing = false }
-    if asleep { std.sync.Shared.with(p.line.wires) { w => { let _ = w.music.try_send(false) } } }
+    for i in 0..p.scenes.len() { p.scenes[i].playing = 0 }
+    if asleep { std.sync.Shared.with(p.line.wires) { w => { let _ = w.music.try_send(0) } } }
 }
 
 /// Keeps Android's own text field in step with the one in focus.
@@ -138,7 +174,7 @@ priv fn Phone.follow_focus(mut p: Phone) {
     p.editor = ui.android.Editor {
         keyboard: match field.kind { .Message => .Text, .Address => .Link, .Secret => .Password, .Name => .Plain }
         action: match field.kind { .Message => .Send, .Name => .Done, _ => .Next }
-        placeholder: field.hint.clone(), size: femme_core.BODY_SIZE, rgb: femme_core.TEXT, hint_rgb: femme_core.MUTED, revision: last
+        placeholder: field.hint.clone(), size: p.state.settings.text_size, rgb: femme_core.TEXT, hint_rgb: femme_core.MUTED, revision: last
     }
     p.editor.set(field.value.clone(), end, end)
     p.editing = id
@@ -154,7 +190,7 @@ pub fn Phone.field_bytes(p: Phone) -> Vec<u8> {
 }
 
 /// One picture. `true` while a field is being typed in.
-priv fn Phone.tick(mut p: Phone, handle: u64) -> bool needs { vulkan.Driver, ui.WindowHost, std.sys.Fs, std.sys.Clock, std.sys.Net, std.sys.Unix } {
+priv fn Phone.tick(mut p: Phone, handle: u64) -> bool needs { vulkan.Driver, ui.WindowHost, std.sys.Env, std.sys.Fs, std.sys.Clock, std.sys.Net, std.sys.Unix } {
     if p.asleep || p.state.w < 1.0 { return false }
     p.follow_focus()
     let slot: [ui.DisplayMetrics; 1] = [ui.DisplayMetrics.zero()]
@@ -177,6 +213,10 @@ priv fn Phone.tick(mut p: Phone, handle: u64) -> bool needs { vulkan.Driver, ui.
         if fresh || p.state.form.open { p.surface.inner.window.invalidate() }
     }
     hang_up(move line)
+    p.run_errands()
+    for id in p.state.dropped { let _ = ui.WindowHost.release_image(handle, id.raw.to_u64()) }
+    p.state.dropped.clear()
+    if p.state.unhung() is .Some(t) { p.state.hung(ui.ImageId { raw: ui.WindowHost.image(handle, 0, t.rgba, t.w.to_u64(), t.h.to_u64()).to_u32() }) }
     if trouble != "" {
         while move (try p.scenes.pop()) is .Ok(scene) { scene.close(mut p.state) }
         p.state.log.push(femme_core.Line { who: .Femme, text: move trouble })

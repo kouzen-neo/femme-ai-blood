@@ -8,8 +8,14 @@ pub struct Line {
     text: str
     /// The text with its tags, as the model wrote it.
     raw: str = ""
+    /// The file of the picture that came with it.
+    picture: str = ""
+    thumb: Thumb = Thumb {}
+    /// The picture's file is gone.
+    lost: bool = false
     lines: Vec<str> = []
     width: f32 = 0.0
+    size: f32 = 0.0
     broken: u64 = 0
 }
 
@@ -17,6 +23,18 @@ pub struct Line {
 pub enum Msg {
     Typed { text: str }
     Send
+    /// Ends the answer that is coming, and asks for another one.
+    Stop
+    Again
+    /// Shows what can be done with a line; the newest of Femme shows it anyway.
+    Pick { line: u64 }
+    Copy { line: u64 }
+    /// Asks for a picture to send, and leaves it out again.
+    Attach
+    Detach
+    Paste
+    /// Out of the window, onto the desktop.
+    Companion
     View
     /// Femme is dragged; the pointer went this far since the press.
     Held { dx: f32, dy: f32 }
@@ -31,22 +49,38 @@ pub enum Msg {
     /// Opens the settings, and closes them without saving.
     Settings
     Leave
+    Tab { tab: Tab }
+    Setting { what: Choice, at: u64 }
+    Provider { name: str }
     Url { text: str }
     Key { text: str }
     Model { text: str }
-    Bar
-    First
+    Name { text: str }
+    Wishes { text: str }
     Models
     Test
     Save
     /// Drops the memory with this place in the list.
     Forget { note: u64 }
+    /// Puts her mood back, sobers her up.
+    Calm
+    /// Deletes the conversation; `Clear` asks first.
+    Clear
+    KeepChat
+    ClearNow
     Tick
 }
 
 /// What the settings ask of the main loop.
 @derive(Copy, Eq)
-pub enum Wish { Save, Models, Test, Keep }
+pub enum Wish { Save, Models, Test, Keep, Clear, Stop, Again }
+
+/// What only the window or the phone can do.
+@derive(Eq)
+pub enum Errand { Picture, Paste, Copy { text: str } }
+
+/// A message on its way, with at most one picture.
+pub struct Out { text: str, photos: Vec<Photo> = [] }
 
 /// A change to the view, in points of the stage; the main loop takes it.
 @derive(Copy)
@@ -69,7 +103,39 @@ pub struct State {
     log: Vec<Line> = []
     draft: str = ""
     /// What to say next; the main loop takes it.
-    outbox: Vec<str> = []
+    outbox: Vec<Out> = []
+    errands: Vec<Errand> = []
+    /// The picture that goes with the next message, or none.
+    attached: Vec<Photo> = []
+    /// Why there is no picture.
+    attach_trouble: str = ""
+    /// Pictures the window can forget.
+    dropped: Vec<ui.ImageId> = []
+    /// The newest picture of the conversation, for the chat server.
+    seen_name: str = ""
+    seen: Vec<u8> = []
+    /// The older part of the conversation in a few words, and how many lines are in there.
+    story: str = ""
+    told: u64 = 0
+    /// An answer is on its way or being spoken.
+    answering: bool = false
+    /// The chat server can write another answer.
+    can_redo: bool = false
+    /// The line that was tapped, and the one that was copied.
+    picked: Option<u64> = .None
+    copied: Option<u64> = .None
+    /// She stands on the desktop, and whether she should.
+    companion: bool = false
+    to_companion: bool = false
+    /// Her last words still stand next to her there, until this time.
+    words: bool = false
+    words_until: u64 = 0
+    /// The whole screen, in points.
+    screen: ui.Size = ui.Size { w: 1920.0, h: 1080.0 }
+    /// Her width for each point of her height.
+    figure: f32 = 0.5
+    /// How far she was carried over the desktop, for the main loop.
+    carried: Option<(f32, f32)> = .None
     camera: Camera = Camera {}
     gestures: Vec<Gesture> = []
     /// How far the running drag has gone.
@@ -117,7 +183,10 @@ pub fn places(w: f32, h: f32) -> Places {
     }
 }
 
-pub fn State.places(s: State) -> Places { Places { top: s.top, ..places(s.w, std.f32.max(s.h - s.top - s.bottom, 1.0)) } }
+pub fn State.places(s: State) -> Places {
+    if s.companion { return Places { top: 0.0, stage_w: s.w, stage_h: s.h, chat_w: s.w, chat_h: 0.0, beside: true } }
+    Places { top: s.top, ..places(s.w, std.f32.max(s.h - s.top - s.bottom, 1.0)) }
+}
 
 /// The same without the keyboard, for the room that stays behind it.
 pub fn State.rest_places(s: State) -> Places {
@@ -135,9 +204,25 @@ pub fn log_id() -> ui.Id { all().child("chat").child("log") }
 
 pub fn form_id(field: str) -> ui.Id { all().child("settings").child("form").child(field) }
 
+/// What was typed for a provider, ready to be saved.
+priv fn filled(a: Api, saved: Settings) -> Api { Api { provider: a.provider.clone(), url: a.url.trim().clone(), model: a.model.trim().clone(), key: saved.key_for(a) } }
+
+/// Leaves the picture out again.
+pub fn State.detach(mut s: State) {
+    for p in s.attached { if !p.thumb.image.is_none() { s.dropped.push(p.thumb.image) } }
+    s.attached.clear()
+    s.attach_trouble = ""
+}
+
+/// A picture was chosen.
+pub fn State.attach(mut s: State, move p: Photo) {
+    s.detach()
+    s.attached.push(move p)
+}
+
 /// Puts typing back into the message field.
 priv fn refocus(s: State, mut cmds: ui.Cmds<Msg>) {
-    if !s.form.open && (!s.touch_screen || s.typing_in == entry()) { cmds.focus(entry()) }
+    if !s.form.open && !s.companion && (!s.touch_screen || s.typing_in == entry()) { cmds.focus(entry()) }
 }
 
 pub fn on(mut s: State, move msg: Msg, mut cmds: ui.Cmds<Msg>) {
@@ -148,22 +233,73 @@ pub fn on(mut s: State, move msg: Msg, mut cmds: ui.Cmds<Msg>) {
         }
         .Send => {
             let text = s.draft.trim().clone()
-            if text != "" {
-                s.outbox.push(move text)
+            if text != "" || s.attached.len() > 0 {
+                let photos: Vec<Photo> = []
+                while move (try s.attached.pop()) is .Ok(p) { photos.push(move p) }
+                s.outbox.push(Out { text: move text, photos: move photos })
                 s.draft = ""
+                s.picked = .None
+                s.copied = .None
             }
             refocus(s, mut cmds)
+        }
+        .Stop => {
+            s.wishes.push(.Stop)
+            refocus(s, mut cmds)
+        }
+        .Again => {
+            s.wishes.push(.Again)
+            s.copied = .None
+            refocus(s, mut cmds)
+        }
+        .Pick { line } => s.picked = if s.picked == .Some(line) { .None } else { .Some(line) }
+        .Copy { line } => if line < s.log.len() {
+            s.errands.push(.Copy { text: s.log[line].text.clone() })
+            s.copied = .Some(line)
+            refocus(s, mut cmds)
+        }
+        .Attach => {
+            s.attach_trouble = ""
+            s.errands.push(.Picture)
+        }
+        .Detach => {
+            s.detach()
+            refocus(s, mut cmds)
+        }
+        .Paste => s.errands.push(.Paste)
+        .Companion => s.to_companion = !s.to_companion
+        .Tab { tab } => {
+            s.form.tab = tab
+            s.form.sure = false
+            cmds.focus(ui.Id.none())
+        }
+        .Setting { what, at } => s.form.set.pick(what, at)
+        .Name { text } => s.form.set.character.name = move text
+        .Wishes { text } => s.form.set.character.notes = move text
+        .Calm => {
+            s.heart.calm()
+            s.wishes.push(.Keep)
+        }
+        .Clear => s.form.sure = true
+        .KeepChat => s.form.sure = false
+        .ClearNow => {
+            s.form.sure = false
+            s.wishes.push(.Clear)
         }
         .View => {
             s.camera = Camera { full_body: !s.camera.full_body }
             refocus(s, mut cmds)
         }
-        .Held { dx, dy } => {
+        .Held { dx, dy } => if s.companion {
+            s.held_x = dx
+            s.held_y = dy
+        } else {
             s.gestures.push(.Drag { dx: dx - s.held_x, dy: dy - s.held_y })
             s.held_x = dx
             s.held_y = dy
         }
         .LetGo => {
+            if s.companion && (s.held_x != 0.0 || s.held_y != 0.0) { s.carried = .Some((s.held_x, s.held_y)) }
             s.held_x = 0.0
             s.held_y = 0.0
             refocus(s, mut cmds)
@@ -175,7 +311,7 @@ pub fn on(mut s: State, move msg: Msg, mut cmds: ui.Cmds<Msg>) {
             s.held_y = 0.0
             refocus(s, mut cmds)
         }
-        .Twice { x, y } => s.gestures.push(.Twice { x, y })
+        .Twice { x, y } => if s.companion { s.to_companion = false } else { s.gestures.push(.Twice { x, y }) }
         .Pointer { x, y } => s.pointer = .Some((x, y))
         .Away => s.pointer = .None
         .Music => {
@@ -183,7 +319,7 @@ pub fn on(mut s: State, move msg: Msg, mut cmds: ui.Cmds<Msg>) {
             refocus(s, mut cmds)
         }
         .Settings => {
-            s.form = Form { open: true, api: Api { url: s.settings.api.url.clone(), model: s.settings.api.model.clone() }, bar: s.settings.bar, speaks_first: s.settings.speaks_first }
+            s.form = Form { open: true, api: s.settings.api.bare(), others: [a.bare() for a in s.settings.others], set: s.settings.clone() }
             cmds.focus(ui.Id.none())
         }
         .Leave => {
@@ -191,9 +327,11 @@ pub fn on(mut s: State, move msg: Msg, mut cmds: ui.Cmds<Msg>) {
             refocus(s, mut cmds)
         }
         .Save => {
-            s.settings.api = Api { url: s.form.api.url.trim().clone(), model: s.form.api.model.trim().clone(), key: s.form.key(s.settings.api) }
-            s.settings.bar = s.form.bar
-            s.settings.speaks_first = s.form.speaks_first
+            let next = s.form.set.clone()
+            next.api = filled(s.form.api, s.settings)
+            next.others = [filled(a, s.settings) for a in s.form.others]
+            next.companion = Companion { start: next.companion.start, ..s.settings.companion }
+            s.settings = move next
             s.wishes.push(.Save)
             s.form = Form {}
             cmds.focus(ui.Id.none())
@@ -212,11 +350,13 @@ pub fn on(mut s: State, move msg: Msg, mut cmds: ui.Cmds<Msg>) {
             s.form.wait("Waiting for an answer…")
             s.wishes.push(.Test)
         }
+        .Provider { name } => {
+            s.form.choose(name)
+            cmds.focus(ui.Id.none())
+        }
         .Url { text } => s.form.api.url = move text
         .Key { text } => s.form.api.key = move text
         .Model { text } => s.form.api.model = move text
-        .Bar => s.form.bar = !s.form.bar
-        .First => s.form.speaks_first = !s.form.speaks_first
     }
 }
 
@@ -231,9 +371,11 @@ pub struct Field { value: str, hint: str, kind: Field.Kind }
 pub fn State.read_field(s: State, id: ui.Id) -> Option<Field> {
     if id == entry() { return .Some(Field { value: s.draft.clone(), hint: "Write a message", kind: .Message }) }
     if !s.form.open { return .None }
-    if id == form_id("url") { return .Some(Field { value: s.form.api.url.clone(), hint: URL_HINT.clone(), kind: .Address }) }
-    if id == form_id("key") { return .Some(Field { value: s.form.api.key.clone(), hint: s.form.key_hint(s.settings.api), kind: .Secret }) }
+    if id == form_id("url") && s.form.api.kind() == .Compatible { return .Some(Field { value: s.form.api.url.clone(), hint: URL_HINT.clone(), kind: .Address }) }
+    if id == form_id("key") { return .Some(Field { value: s.form.api.key.clone(), hint: s.form.key_hint(s.settings), kind: .Secret }) }
     if id == form_id("model") { return .Some(Field { value: s.form.api.model.clone(), hint: MODEL_HINT.clone(), kind: .Name }) }
+    if id == form_id("name") { return .Some(Field { value: s.form.set.character.name.clone(), hint: NAME_HINT.clone(), kind: .Name }) }
+    if id == form_id("wishes") { return .Some(Field { value: s.form.set.character.notes.clone(), hint: WISHES_HINT.clone(), kind: .Name }) }
     .None
 }
 
@@ -247,9 +389,13 @@ pub fn State.write_field(mut s: State, id: ui.Id, text: str) {
         s.form.api.key = text.clone()
     } else if id == form_id("model") {
         s.form.api.model = text.clone()
+    } else if id == form_id("name") {
+        s.form.set.character.name = text.clone()
+    } else if id == form_id("wishes") {
+        s.form.set.character.notes = text.clone()
     }
 }
 
 pub fn said(log: Vec<Line>) -> Vec<Said> {
-    [Said { who: match l.who { .You => "You", .Femme => "Femme" }, text: if l.raw != "" { l.raw.clone() } else { l.text.clone() } } for l in log]
+    [Said { who: match l.who { .You => "You", .Femme => "Femme" }, text: if l.raw != "" { l.raw.clone() } else { l.text.clone() }, picture: l.picture.clone() } for l in log]
 }

@@ -1,0 +1,105 @@
+/// Femme on the desktop without her window: only herself, what she says, and a field when the pointer is there.
+namespace femme_core
+
+/// At most this many lines of hers are shown, the last ones.
+const SAID: u64 = 7
+/// How long they stay when she is done, in nanoseconds: a while, and more for each letter.
+const STAYS: u64 = 6_000_000_000
+const STAYS_FOR_EACH: u64 = 60_000_000
+
+/// Size of the window around her, in points.
+pub fn State.panel(s: State) -> ui.Size {
+    let h = s.settings.companion.height
+    // some room for her arms, and for the words
+    ui.Size { w: std.f32.ceil(std.f32.max(h * s.figure * 1.15, 220.0)), h: std.f32.ceil(h) }
+}
+
+priv fn kept_in(at: f32, most: f32) -> i32 { std.f32.clamp(at, 0.0, std.f32.max(most, 0.0)).to_i32() }
+
+/// Makes her larger or smaller, up to the top of the screen.
+pub fn State.grow(mut s: State, times: f32) {
+    let c = s.settings.companion
+    let most = std.f32.max(s.screen.h - c.bottom.to_f32(), COMPANION_LEAST)
+    s.settings.companion = Companion { height: std.f32.min(c.height * times, most), ..c }.sane()
+}
+
+/// Moves her by what she was carried and keeps her on the screen.
+pub fn State.put_down(mut s: State) -> bool {
+    let screen = s.screen
+    let .Some((dx, dy)) = s.carried else { return false }
+    s.carried = .None
+    let size = s.panel()
+    let c = s.settings.companion
+    s.settings.companion = Companion { right: kept_in(c.right.to_f32() - dx, screen.w - size.w), bottom: kept_in(c.bottom.to_f32() - dy, screen.h - size.h), ..c }
+    true
+}
+
+/// Notes how long her last line stays.
+fn State.watch_words(mut s: State, now: u64) {
+    if s.answering { s.words_until = now + STAYS + (if s.log.len() > 0 { s.log[s.log.len() - 1].text.len() } else { 0 }) * STAYS_FOR_EACH }
+    s.words = s.answering || now < s.words_until
+}
+
+fn companion(s: State, mut v: ui.View<Msg>) {
+    let p = s.places()
+    v.stack("window", ui.Box { w: .Fill, h: .Fill }) { mut v =>
+        v.stack("root", ui.Box { w: .Fill, h: .Fill }) { mut v =>
+            v.stack("stage", ui.Box { w: .Fixed(p.stage_w), h: .Fixed(p.stage_h) }) { mut v =>
+                hold(mut v)
+                if !s.picture.is_none() { v.image("femme", ui.Size { w: p.stage_w, h: p.stage_h }, s.picture) }
+            }
+            on_her(mut v)
+            v.col("chat", ui.Box { w: .Fixed(p.stage_w), h: .Fixed(p.stage_h), pad: ui.Insets.all(8.0), gap: 6.0, justify: .End }) { mut v =>
+                if s.carrying() { remark("Let go to put her here", mut v) }
+                else if s.words { words(s, mut v) }
+                if s.pointer is .Some(_) || s.draft != "" || (s.focused && s.typing_in == entry()) {
+                    v.row("entry", ui.Box { w: .Fill, h: .Hug, gap: 6.0, align: .Center }) { mut v => entry_field(s, mut v) }
+                }
+            }
+        }
+    }
+    v.on_input_masked(ui.InputMask.of(.Move).with(.Leave)) { move e => match e.kind {
+        .Move => .Send(Msg.Pointer { x: e.x, y: e.y })
+        .Leave => .Send(Msg.Away)
+        _ => .Pass
+    } }
+}
+
+fn State.carrying(s: State) -> bool { s.companion && std.f32.abs(s.held_x) + std.f32.abs(s.held_y) >= CLICK }
+
+/// Something small in gray, such as that she is typing.
+priv fn remark(text: str, mut v: ui.View<Msg>) {
+    let back = v.style(ui.Style { bg: .Some(ink(BACK)), radius: 8.0 })
+    let small = v.style(ui.Style { font: ui.Font.sized(13.0, ui.FACE_REGULAR), color: .Some(ink(MUTED)) })
+    v.col("remark", ui.Box { w: .Hug, h: .Hug, pad: ui.Insets.xy(10.0, 6.0), style: back }) { mut v => v.text("text", text, small) }
+}
+
+priv fn words(s: State, mut v: ui.View<Msg>) {
+    let n = s.log.len()
+    if n == 0 || s.log[n - 1].who is .You || s.log[n - 1].text == "" {
+        if s.status != "" { remark(s.status, mut v) }
+        return
+    }
+    let back = v.style(ui.Style { bg: .Some(ink(BACK)), radius: 10.0 })
+    v.col("words", ui.Box { w: .Fill, h: .Hug, pad: ui.Insets.xy(12.0, 10.0), gap: 3.0, style: back }) { mut v =>
+        let text = v.style(ui.Style { font: text_font(s), color: .Some(ink(TEXT)) })
+        let lines = s.log[n - 1].lines.len()
+        for i in (if lines > SAID { lines - SAID } else { 0 })..lines { v.col_ix(i, ui.Box { h: .Hug }) { mut v => v.text("line", s.log[n - 1].lines[i], text) } }
+    }
+}
+
+test "she is put where she was carried, on the screen" {
+    let s = State {}
+    s.settings.companion = Companion { right: 100, bottom: 50, height: 400.0 }
+    s.screen = ui.Size { w: 1920.0, h: 1080.0 }
+    assert !s.put_down()
+    s.carried = .Some((-60.0, -20.0))
+    assert s.put_down()
+    assert s.settings.companion.right == 160 && s.settings.companion.bottom == 70
+    s.carried = .Some((-9000.0, 9000.0))
+    assert s.put_down()
+    assert s.settings.companion.right == 1690 && s.settings.companion.bottom == 0
+    s.settings.companion.bottom = 300
+    s.grow(5.0)
+    assert s.settings.companion.height == 780.0
+}

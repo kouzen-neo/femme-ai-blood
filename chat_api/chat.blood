@@ -1,15 +1,37 @@
 namespace chat_api
 
-/// `url` is the part before `/chat/completions`, such as `https://api.example.com/v1`.
-pub struct Server { pub url: str, pub model: str, pub key: str }
+/// Whose server it is. Gemini has an OpenAI compatible door, Anthropic speaks its own language.
+@derive(Copy, Eq)
+pub enum Kind { Compatible, Gemini, Anthropic }
 
-@derive(std.Json, Eq)
-pub struct Message { pub role: str, pub content: str }
+const GEMINI: str = "https://generativelanguage.googleapis.com/v1beta"
+const BAD_KEY: str = "the API key has characters a header can't hold"
+
+/// `url` is the part before `/chat/completions`, such as `https://api.example.com/v1`. Only `.Compatible` needs one.
+pub struct Server { pub kind: Kind = .Compatible, pub url: str, pub model: str, pub key: str }
+
+/// `picture` is a JPEG that goes with the words, or nothing.
+@derive(Eq)
+pub struct Message { pub role: str, pub content: str, pub picture: Vec<u8> = [] }
 
 pub struct Problem { pub text: str }
 
-@derive(std.Json)
-priv struct Ask { model: str, messages: Vec<Message>, stream: bool }
+/// The words and the picture as JSON, in the way this kind of server wants them.
+fn content_json(m: Message, kind: Kind) -> str {
+    let words = std.json.encode(m.content)
+    if m.picture.len() == 0 { return words }
+    let data = std.enc.base64_str(m.picture, .Standard)
+    if kind == .Anthropic { return "[{\"type\":\"image\",\"source\":{\"type\":\"base64\",\"media_type\":\"image/jpeg\",\"data\":\"$data\"}},{\"type\":\"text\",\"text\":$words}]" }
+    "[{\"type\":\"text\",\"text\":$words},{\"type\":\"image_url\",\"image_url\":{\"url\":\"data:image/jpeg;base64,$data\"}}]"
+}
+
+fn messages_json(messages: Vec<Message>, kind: Kind) -> str {
+    std.text.join(["{\"role\":${std.json.encode(m.role)},\"content\":${content_json(m, kind)}}" for m in messages], ",")
+}
+
+fn ask_json(model: str, messages: Vec<Message>, kind: Kind) -> str {
+    "{\"model\":${std.json.encode(model)},\"messages\":[${messages_json(messages, kind)}],\"stream\":true}"
+}
 
 @derive(std.Json)
 priv struct Fault { message: str = "" }
@@ -67,6 +89,10 @@ priv fn complaint(status: u16, body: [u8]) -> str {
     if said is .Ok(chunk) {
         if chunk.error is .Some(e) && e.message != "" { return "$status: ${e.message}" }
     }
+    // Gemini wraps it in a list
+    if (try std.json.decode_bytes<Vec<Chunk>>(body)) is .Ok(chunks) && chunks.len() > 0 {
+        if chunks[0].error is .Some(e) && e.message != "" { return "$status: ${e.message}" }
+    }
     "the server answered $status"
 }
 
@@ -76,31 +102,29 @@ priv struct Named { id: str = "" }
 @derive(std.Json)
 priv struct Listing { data: Option<Vec<Named>>, error: Option<Fault> }
 
-/// The models a server offers, and the address that answered.
+@derive(std.Json)
+priv struct GeminiModel { name: str = "", supportedGenerationMethods: Vec<str> = [] }
+
+@derive(std.Json)
+priv struct GeminiListing { models: Vec<GeminiModel> = [] }
+
+/// The models a server offers, and the address that answered when it was asked for.
 pub struct Offer { pub url: str, pub models: Vec<str> }
 
 const LISTING_MAX: u64 = 8_388_608
 
 /// Asks which models there are. An address that lacks its `/v1` is put right.
 pub fn offer(server: Server) -> Offer needs { http.Client } fails { Problem } {
-    let base = root(server.url)
+    need_key(server)?
+    if server.kind == .Gemini { return gemini_offer(server)? }
+    let base = if server.kind == .Anthropic { ANTHROPIC.clone() } else { root(server.url) }
     if base == "" { fail Problem { text: "the address is empty" } }
     let missing = false
-    for url in [base.clone(), "$base/v1"] {
-        let request = http.ClientRequest.get("$url/models")
-        if server.key != "" {
-            request = (move request).with_bearer(server.key) catch { _ => fail Problem { text: "the API key has characters a header can't hold" } }
-        }
-        let opened = http.Client.open(request) catch { e => fail Problem { text: e.describe() } }
-        let (status, _headers, body) = http.OpenedResponse.into_parts(move opened)
-        defer http.Client.close_body_quiet(move body)
-        let all: Vec<u8> = []
-        loop {
-            let chunk = http.Client.read_body(mut body, 65536) catch { e => fail Problem { text: e.describe() } }
-            all.append_cloned(chunk.data)
-            if chunk.done { break }
-            if all.len() > LISTING_MAX { fail Problem { text: "the list of models is too long" } }
-        }
+    let urls: Vec<str> = [base.clone()]
+    if server.kind != .Anthropic { urls.push("$base/v1") }
+    for url in urls {
+        let request = http.ClientRequest.get(if server.kind == .Anthropic { "$url/models?limit=1000" } else { "$url/models" })
+        let (status, all) = read_all(signed(move request, server)?)?
         if status == 404 || status == 405 {
             missing = true
             continue
@@ -109,6 +133,8 @@ pub fn offer(server: Server) -> Offer needs { http.Client } fails { Problem } {
         let listing = (try std.json.decode_bytes<Listing>(all)).ok() ?? continue
         if listing.data is .Some(data) {
             let models: Vec<str> = [m.id.clone() for m in data if m.id != ""]
+            // Anthropic puts the newest first
+            if server.kind == .Anthropic { return Offer { url: "", models: move models } }
             models.sort()
             return Offer { url: url.clone(), models: move models }
         }
@@ -116,13 +142,57 @@ pub fn offer(server: Server) -> Offer needs { http.Client } fails { Problem } {
     fail Problem { text: if missing { "this server has no list of models; type the name" } else { "this address doesn't answer like an OpenAI compatible server" } }
 }
 
+priv fn gemini_offer(server: Server) -> Offer needs { http.Client } fails { Problem } {
+    let request = http.ClientRequest.get("$GEMINI/models?pageSize=1000").with_header("x-goog-api-key", server.key) catch { _ => fail Problem { text: BAD_KEY } }
+    let (status, all) = read_all(request)?
+    if status < 200 || status > 299 { fail Problem { text: complaint(status, all) } }
+    let listing = std.json.decode_bytes<GeminiListing>(all) catch { e => fail Problem { text: "unreadable reply: ${e.format()}" } }
+    let models: Vec<str> = []
+    for m in listing.models {
+        // the others make pictures of words or vectors, not conversation
+        if !m.supportedGenerationMethods.contains("generateContent") { continue }
+        models.push(if m.name.starts_with("models/") { m.name["models/".len()..].clone() } else { m.name.clone() })
+    }
+    Offer { url: "", models: move models }
+}
+
+priv fn need_key(server: Server) fails { Problem } {
+    if server.kind != .Compatible && server.key == "" { fail Problem { text: "the API key is empty" } }
+}
+
+/// Puts the key where the server looks for it.
+priv fn signed(move request: http.ClientRequest, server: Server) -> http.ClientRequest fails { Problem } {
+    if server.kind == .Anthropic {
+        let named = (move request).with_header("anthropic-version", ANTHROPIC_VERSION) catch { _ => fail Problem { text: BAD_KEY } }
+        return (move named).with_header("x-api-key", server.key) catch { _ => fail Problem { text: BAD_KEY } }
+    }
+    if server.key == "" { return move request }
+    (move request).with_bearer(server.key) catch { _ => fail Problem { text: BAD_KEY } }
+}
+
+priv fn read_all(request: http.ClientRequest) -> (u16, Vec<u8>) needs { http.Client } fails { Problem } {
+    let opened = http.Client.open(request) catch { e => fail Problem { text: e.describe() } }
+    let (status, _headers, body) = http.OpenedResponse.into_parts(move opened)
+    defer http.Client.close_body_quiet(move body)
+    let all: Vec<u8> = []
+    loop {
+        let chunk = http.Client.read_body(mut body, 65536) catch { e => fail Problem { text: e.describe() } }
+        all.append_cloned(chunk.data)
+        if chunk.done { return (status, move all) }
+        if all.len() > LISTING_MAX { fail Problem { text: "the list of models is too long" } }
+    }
+}
+
 /// Sends the conversation and hands over each piece of the reply. Return `false` from `on` to stop.
 pub fn stream(server: Server, messages: Vec<Message>, on: |str| -> bool) needs { http.Client } fails { Problem } {
-    let ask = Ask { model: server.model.clone(), messages: messages.clone(), stream: true }
-    let request = http.ClientRequest.post(endpoint(server.url)).with_json(ask).with_timeout(http.ClientTimeout.streaming())
-    if server.key != "" {
-        request = (move request).with_bearer(server.key) catch { _ => fail Problem { text: "the API key has characters a header can't hold" } }
+    need_key(server)?
+    if server.model == "" { fail Problem { text: "no model is chosen" } }
+    let plain = match server.kind {
+        .Anthropic => http.ClientRequest.post("$ANTHROPIC/messages").with_json_body(claude_json(server.model, messages))
+        .Gemini => http.ClientRequest.post("$GEMINI/openai/chat/completions").with_json_body(ask_json(server.model, messages, .Gemini))
+        .Compatible => http.ClientRequest.post(endpoint(server.url)).with_json_body(ask_json(server.model, messages, .Compatible))
     }
+    let request = signed((move plain).with_timeout(http.ClientTimeout.streaming()), server)?
     let opened = http.Client.open(request) catch { e => fail Problem { text: e.describe() } }
     let (status, _headers, body) = http.OpenedResponse.into_parts(move opened)
     defer http.Client.close_body_quiet(move body)
@@ -138,7 +208,7 @@ pub fn stream(server: Server, messages: Vec<Message>, on: |str| -> bool) needs {
             let event = events.step(chunk.data, mut at) catch { _ => fail Problem { text: "the reply is not an event stream" } }
             let e = event ?? break
             if e.data == "[DONE]" { return }
-            let text = piece(e.data)?
+            let text = if server.kind == .Anthropic { claude_piece(e.data)? } else { piece(e.data)? }
             if text != "" && !on(text) { return }
         }
         if chunk.done { return }
@@ -149,6 +219,13 @@ test "the address may end with a slash or the whole path" {
     assert endpoint("http://a/v1") == "http://a/v1/chat/completions"
     assert endpoint(" http://a/v1/ ") == "http://a/v1/chat/completions"
     assert endpoint("http://a/v1/chat/completions") == "http://a/v1/chat/completions"
+}
+
+test "a picture goes along in the form each server reads" {
+    let m = Message { role: "user", content: "a \"b\"", picture: [1, 2, 3] }
+    assert content_json(m, .Compatible) == "[{\"type\":\"text\",\"text\":\"a \\\"b\\\"\"},{\"type\":\"image_url\",\"image_url\":{\"url\":\"data:image/jpeg;base64,AQID\"}}]"
+    assert content_json(m, .Anthropic).contains("\"source\":{\"type\":\"base64\",\"media_type\":\"image/jpeg\",\"data\":\"AQID\"}")
+    assert ask_json("m", [Message { role: "user", content: "hi" }], .Gemini) == "{\"model\":\"m\",\"messages\":[{\"role\":\"user\",\"content\":\"hi\"}],\"stream\":true}"
 }
 
 test "an address without its beginning gets one" {
@@ -192,5 +269,18 @@ test "a refusal says why" {
         http.ClientStubCtrl.on_post("/v1/chat/completions", 401, "{\"error\":{\"message\":\"bad key\"}}")
         let r = try stream(Server { url: "https://a.test/v1", model: "m", key: "k" }, []) { _ => true }
         assert r is .Err(e) && e.text == "401: bad key"
+    }
+}
+
+test "Gemini and Anthropic need no address" {
+    provide { http.Client.Stub(.empty()) } {
+        http.ClientStubCtrl.on_get("/v1beta/models", 200, "{\"models\":[{\"name\":\"models/g-2\",\"supportedGenerationMethods\":[\"generateContent\"]},{\"name\":\"models/vectors\",\"supportedGenerationMethods\":[\"embedContent\"]}]}")
+        http.ClientStubCtrl.on_get("/v1/models", 200, "{\"data\":[{\"id\":\"new\"},{\"id\":\"a-old\"}]}")
+        http.ClientStubCtrl.on_post("/v1beta/openai/chat/completions", 400, "[{\"error\":{\"message\":\"bad key\"}}]")
+        assert offer(Server { kind: .Gemini, url: "", model: "", key: "k" })?.models == ["g-2"]
+        assert offer(Server { kind: .Anthropic, url: "", model: "", key: "k" })?.models == ["new", "a-old"]
+        let r = try stream(Server { kind: .Gemini, url: "", model: "g-2", key: "k" }, []) { _ => true }
+        assert r is .Err(e) && e.text == "400: bad key"
+        assert (try offer(Server { kind: .Gemini, url: "", model: "", key: "" })) is .Err(e) && e.text == "the API key is empty"
     }
 }

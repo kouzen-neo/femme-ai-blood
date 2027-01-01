@@ -1,0 +1,49 @@
+/// What happened before the lines that the chat server still gets whole, kept in a few words.
+namespace femme_core
+
+/// Older lines are put into the story this many at a time.
+const CHAPTER: u64 = 20
+/// At most this many lines go into one chapter.
+const LONGEST: u64 = 60
+const STORY_RULES: str = "You keep the diary of Femme, a bar owner who chats with a guest she calls Darling. You get her diary so far and the lines that came after it. Write the new diary: what happened, what Darling told about themself, promises, running jokes, bets and open topics. Drop what no longer matters. At most 250 words, plain text, in the third person, in the language of the conversation. Answer with the diary only."
+
+/// The line where the whole conversation begins for the chat server.
+pub fn State.recent(s: State) -> u64 {
+    let n = s.settings.context
+    if s.log.len() > n { s.log.len() - n } else { 0 }
+}
+
+/// Where the next chapter ends, when enough lines have aged.
+pub fn State.chapter(s: State) -> Option<u64> {
+    let end = s.recent()
+    if !s.settings.summary || end < s.told + CHAPTER { return .None }
+    .Some(std.num.min(end, s.told + LONGEST))
+}
+
+/// The first line that is sent whole: lines that wait for their chapter still go along.
+pub fn State.first_sent(s: State) -> u64 {
+    let from = s.recent()
+    if s.settings.summary && s.told < from && from - s.told <= LONGEST { s.told } else { from }
+}
+
+pub fn story_messages(story: str, lines: str) -> Vec<chat_api.Message> {
+    let before = if story == "" { "(empty)" } else { story.clone() }
+    [
+        chat_api.Message { role: "system", content: STORY_RULES }
+        chat_api.Message { role: "user", content: "The diary so far:\n$before\n\nThe lines after it:\n$lines" }
+    ]
+}
+
+test "lines become a chapter once enough of them have aged" {
+    let s = State {}
+    s.settings.context = 40
+    for i in 0..59u64 { s.log.push(Line { who: .You, text: "$i" }) }
+    assert s.chapter() is .None && s.first_sent() == 0
+    s.log.push(Line { who: .You, text: "one more" })
+    assert s.chapter() == .Some(20)
+    s.told = 20
+    assert s.chapter() is .None && s.first_sent() == 20
+    s.settings.summary = false
+    s.told = 0
+    assert s.chapter() is .None && s.first_sent() == 20
+}

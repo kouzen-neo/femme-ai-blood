@@ -1,50 +1,114 @@
-/// The desktop window around the scene.
+/// The desktop window around the scene, and the one without a frame.
 namespace femme
 
-priv fn shell(s: femme_core.State, mut sh: ui.app.Shell<ui.app.Main, femme_core.Msg>) {
-    sh.window(ui.app.Main {}, "Femme", 1080.0, 720.0)
-    sh.every("tick", std.time.Duration { ns: s.frame_ns().to_i64() }, .Tick)
+/// A moved companion is a new window: one that is open can't be moved on Wayland.
+@derive(Copy, Eq)
+enum Pane { Window, Companion { turn: u32 } }
+
+/// What the windows are drawn from.
+struct Desk { s: femme_core.State, turn: u32 }
+
+fn Desk.pane(d: Desk) -> Pane { if d.s.companion { .Companion { turn: d.turn } } else { .Window } }
+
+priv fn shell(d: Desk, mut sh: ui.app.Shell<Pane, femme_core.Msg>) {
+    if d.s.companion {
+        sh.window_with(d.pane(), "Femme", ui.app.WindowSpec { kind: .FloatingPanel { size: d.s.panel(), close: .Close } })
+    } else {
+        sh.window(d.pane(), "Femme", 1080.0, 720.0)
+    }
+    sh.every("tick", std.time.Duration { ns: d.s.frame_ns().to_i64() }, .Tick)
 }
 
-/// Keeps the end of the conversation in view and notes which field is typed in.
-priv fn follow(mut r: ui.app.Runner<ui.app.Main, femme_core.Msg>, mut s: femme_core.State) {
-    let slot = r.find_slot(ui.app.Main {}) ?? return
+/// Keeps the end of the conversation in view, notes which field is typed in, and pastes.
+priv fn follow(mut r: ui.app.Runner<Pane, femme_core.Msg>, mut d: Desk, pasted: str) {
+    let slot = r.find_slot(d.pane()) ?? return
     let now = r.now_ns()
     let taken = r.take_slot(slot)
     let moved = false
     if move taken is .Some(w) {
         defer r.restore_slot(slot, move w)
-        moved = femme_core.follow(mut w.session.scene, mut s, now)
-        s.typing_in = w.session.scene.focused()
+        if pasted != "" {
+            w.session.scene.input(mut d.s, .Commit { text: pasted.clone() })
+            moved = true
+        }
+        if femme_core.follow(mut w.session.scene, mut d.s, now) { moved = true }
+        d.s.typing_in = w.session.scene.focused()
     }
-    if moved { r.invalidate(ui.app.Main {}) }
+    if moved { r.invalidate(d.pane()) }
 }
 
 priv fn fit(mut s: femme_core.State, win: ui.Window) needs { ui.WindowHost } {
     femme_core.fit_text(mut s) { t, size => win.measure_text(t, size, 0, "") }
 }
 
-/// Shows the window until it closes. `jobs` go to the chat server, `parts` come back.
-pub fn show(settings: femme_core.Settings, f: femme_core.Places.Files, jobs: std.sync.Channel<femme_core.Job>, parts: std.sync.Channel<femme_core.Part>, music: std.sync.Channel<bool>) needs { ui.WindowHost, vulkan.Driver, std.sys.Env, std.sys.Fs, std.sys.Clock, std.sys.Net, std.sys.Unix } fails { live2d_load.Problem } {
-    let s = femme_core.State {}
-    let scene = femme_core.Scene.open(settings, f, femme_core.given_key(), mut s)?
-    defer scene.close(mut s)
-    let r = ui.app.Runner.open<ui.app.Main, femme_core.Msg>()
+priv fn screen_of(handle: u64) -> ui.Size needs { ui.WindowHost } {
+    let slot: [ui.DisplayMetrics; 1] = [ui.DisplayMetrics.zero()]
+    if ui.WindowHost.window_display(handle, mut slot) != 1 { return ui.Size { w: 1920.0, h: 1080.0 } }
+    let at = std.simd.f32x4.to_array(slot[0].frame)
+    ui.Size { w: at[2], h: at[3] }
+}
+
+/// Changes between the two windows and puts her where she was carried.
+priv fn Desk.rearrange(mut d: Desk) {
+    let moved = d.s.companion && d.s.put_down()
+    if !moved && d.s.companion == d.s.to_companion { return }
+    d.s.companion = d.s.to_companion
+    d.s.held_x = 0.0
+    d.s.held_y = 0.0
+    d.s.pointer = .None
+    d.turn += 1
+    if d.s.companion { d.s.form.open = false }
+    d.s.unhang()
+}
+
+/// Some programs hand out a picture even when they are asked for text.
+priv fn is_text(text: str) -> bool {
+    let b: [u8] = text
+    for c in b { if c < 32 && c != 9 && c != 10 && c != 13 { return false } }
+    text != "" && !text.contains("\u{fffd}")
+}
+
+/// Shows the window until it closes. `jobs` go to the chat server, `errands` fetch pictures, `parts` come back.
+pub fn show(settings: femme_core.Settings, f: femme_core.Places.Files, jobs: std.sync.Channel<femme_core.Job>, parts: std.sync.Channel<femme_core.Part>, errands: std.sync.Channel<femme_core.Errand>, music: std.sync.Channel<u32>) needs { Layer, ui.WindowHost, vulkan.Driver, std.sys.Env, std.sys.Fs, std.sys.Clock, std.sys.Net, std.sys.Unix } fails { live2d_load.Problem } {
+    let d = Desk { s: femme_core.State {}, turn: 0 }
+    let scene = femme_core.Scene.open(settings, f, femme_core.given_key(), mut d.s)?
+    defer scene.close(mut d.s)
+    d.s.companion = settings.companion.start
+    d.s.to_companion = settings.companion.start
+    let r = ui.app.Runner.open<Pane, femme_core.Msg>()
     defer r.close()
-    while r.next(mut s, shell, { _w, s, mut v => femme_core.draw(s, mut v) }, { mut s, move m, mut c => femme_core.on(mut s, move m, mut c) }) {
-        let info = r.window(ui.app.Main {}) ?? continue
-        s.w = info.w
-        s.h = info.h
-        s.focused = info.focused
-        let fresh = scene.step(mut s, jobs, parts, music, std.sys.Clock.now(), info.scale)?
-        if fresh || s.form.open {
-            let bar = scene.paint_room(s)
-            let _ = r.with_window(ui.app.Main {}) { mut win =>
-                if fresh { s.picture = win.replace_image(s.picture, scene.picture, scene.w.to_u64(), scene.h.to_u64()) }
-                if bar is .Some((rgba, w, h)) { s.room = win.replace_image(s.room, rgba, w, h) }
-                fit(mut s, win)
+    place_panel(d.s.settings.companion)
+    while r.next(mut d, shell, { _w, d, mut v => femme_core.draw(d.s, mut v) }, { mut d, move m, mut c => femme_core.on(mut d.s, move m, mut c) }) {
+        let info = r.window(d.pane()) ?? continue
+        d.s.w = info.w
+        d.s.h = info.h
+        d.s.focused = info.focused
+        let fresh = scene.step(mut d.s, jobs, parts, music, std.sys.Clock.now(), info.scale)?
+        let wanted = d.s.errands.clone()
+        d.s.errands.clear()
+        let pasted = ""
+        let bar: Option<(Vec<u8>, u64, u64)> = if fresh || d.s.form.open { scene.paint_room(d.s) } else { .None }
+        let _ = r.with_window(d.pane()) { mut win =>
+            if fresh { d.s.picture = win.replace_image(d.s.picture, scene.picture, scene.w.to_u64(), scene.h.to_u64()) }
+            if bar is .Some((rgba, w, h)) { d.s.room = win.replace_image(d.s.room, rgba, w, h) }
+            for id in d.s.dropped { win.release_image(id) }
+            d.s.dropped.clear()
+            if d.s.unhung() is .Some(t) { d.s.hung(win.replace_image(ui.ImageId.none(), t.rgba, t.w.to_u64(), t.h.to_u64())) }
+            for errand in wanted {
+                match errand {
+                    .Copy { text } => { let _ = win.clipboard_write(text) }
+                    .Paste => match win.clipboard_read() {
+                        .Some(text) if is_text(text) => pasted = text.replace("\n", " ")
+                        _ => { let _ = errands.try_send(.Paste) }
+                    }
+                    .Picture => { let _ = errands.try_send(.Picture) }
+                }
             }
+            if fresh || d.s.form.open { fit(mut d.s, win) }
         }
-        follow(mut r, mut s)
+        follow(mut r, mut d, pasted)
+        d.s.screen = screen_of(r.window_handle(d.pane()))
+        d.rearrange()
+        place_panel(d.s.settings.companion)
     }
 }

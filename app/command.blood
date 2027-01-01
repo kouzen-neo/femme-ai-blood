@@ -65,14 +65,17 @@ pub fn command(args: Vec<str>, door_path: str) -> u8 needs { std.sys.Net, std.sy
     0
 }
 
+/// The picture as a path that an agent can open.
+priv fn with_picture(m: femme_core.Said) -> str { if m.picture == "" { m.text.clone() } else { "${m.text} [picture: ${m.picture}]".trim().clone() } }
+
 /// An answer in words, for people and agents alike.
 pub fn answer_text(order: femme_core.Order, a: femme_core.Answer) -> str {
     match order {
         .Wait { .. } => {
-            let said = std.text.join([m.text.clone() for m in a.messages], "\n")
+            let said = std.text.join([with_picture(m) for m in a.messages], "\n")
             if a.now == "" { said } else if said == "" { "(${a.now})" } else { "$said\n(${a.now})" }
         }
-        .History { .. } => std.text.join(["${m.who}: ${m.text}" for m in a.messages], "\n")
+        .History { .. } => std.text.join(["${m.who}: ${with_picture(m)}" for m in a.messages], "\n")
         .State => "view: ${a.view}\nexpressions: ${femme_core.listed(a.faces)}\nmotions: ${femme_core.listed(a.motions)}\n\n${a.persona}\n\n${a.now}"
         _ => ""
     }

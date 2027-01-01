@@ -12,22 +12,22 @@ priv fn players() -> Vec<std.sys.Command> {
     [move pulse, move pipewire, move alsa]
 }
 
-/// Plays while the last word from `switch` was `true`, until it closes.
-pub fn play_music(switch: std.sync.Channel<bool>) needs { std.sys.Process } {
+/// Plays while the last word from `switch` was more than 0, that loud in percent, until it closes.
+pub fn play_music(switch: std.sync.Channel<u32>) needs { std.sys.Process } {
     let song: Vec<u8> = []
-    while (try switch.recv()) is .Ok(on) {
-        if !on { continue }
+    while (try switch.recv()) is .Ok(first) {
+        let loud = first
+        if loud == 0 { continue }
         if song.len() == 0 { song = femme_core.compose() }
         for command in players() {
             let child = std.sys.spawn_io(command, std.sys.SpawnOptions.piped()) catch { _ => continue }
             let at: u64 = 0
-            let wanted = true
             loop {
-                if switch.try_recv() is .Ok(on) { wanted = on }
-                if !wanted { break }
+                if switch.try_recv() is .Ok(now) { loud = now }
+                if loud == 0 { break }
                 let end = std.num.min(at + 4800, song.len())
                 // waits while the player has enough
-                if (try child.write_all(song[at..end])) is .Err(_) { break }
+                if (try child.write_all(femme_core.quieter(song[at..end], loud))) is .Err(_) { break }
                 at = if end == song.len() { 0 } else { end }
             }
             std.sys.IoChild.abort(move child)
