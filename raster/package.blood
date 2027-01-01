@@ -1,6 +1,0 @@
-/// `raster`: draws textured triangle meshes on the CPU, with masks and blend modes. For tests and pictures without a GPU.
-Package {
-    name: "raster"
-    src: "."
-    caps: []
-}

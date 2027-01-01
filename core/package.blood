@@ -4,10 +4,10 @@ Package {
     src: "."
     caps: [.Clock, .Env, .Fs, .Net, .Process, .Random, .Scheduler]
     deps: [
-        Dep { name: "live2d" }
-        Dep { name: "live2d_load", caps: [.Fs] }
-        Dep { name: "live2d_gpu", allow_ffi: true }
-        Dep { name: "vulkan", allow_ffi: true }
+        Dep { name: "live2d", source: .Git { url: "https://github.com/kouzen-neo/live2d-blood.git", rev: "d96edf57a3f0c29fd4dcb2dc94276fcc918de547", path: "live2d" } }
+        Dep { name: "live2d_load", source: .Git { url: "https://github.com/kouzen-neo/live2d-blood.git", rev: "d96edf57a3f0c29fd4dcb2dc94276fcc918de547", path: "live2d_load" }, caps: [.Fs] }
+        Dep { name: "live2d_gpu", source: .Git { url: "https://github.com/kouzen-neo/live2d-blood.git", rev: "d96edf57a3f0c29fd4dcb2dc94276fcc918de547", path: "live2d_gpu" }, allow_ffi: true }
+        Dep { name: "vulkan", source: .Git { url: "https://github.com/kouzen-neo/live2d-blood.git", rev: "d96edf57a3f0c29fd4dcb2dc94276fcc918de547", path: "vulkan" }, allow_ffi: true }
         Dep { name: "chat_api", caps: [.Clock, .Fs, .Net, .Process, .Random, .Scheduler] }
         Dep { name: "door", caps: [.Fs, .Net] }
         Dep { name: "image", source: .Blood }

@@ -61,6 +61,34 @@ Lock {
       path: "pkg/jsonrpc"
     }
     LockedDep {
+      name: "live2d"
+      url: "https://github.com/kouzen-neo/live2d-blood.git"
+      version: "0.1.0"
+      commit: "d96edf57a3f0c29fd4dcb2dc94276fcc918de547"
+      hash: "blake3:6a73abdd2447bfddacbff833f9c3fe4b26cbe780c7240f4cce7726f4ae642b67"
+      path: "live2d"
+    }
+    LockedDep {
+      name: "live2d_gpu"
+      url: "https://github.com/kouzen-neo/live2d-blood.git"
+      version: "0.1.0"
+      commit: "d96edf57a3f0c29fd4dcb2dc94276fcc918de547"
+      hash: "blake3:6c7648cfbb980162c893b654dcab84975c78bd92a21aaf6c63c0a0c281229cc3"
+      path: "live2d_gpu"
+      deps: ["live2d", "spirv", "vulkan"]
+      allow_ffi: true
+    }
+    LockedDep {
+      name: "live2d_load"
+      url: "https://github.com/kouzen-neo/live2d-blood.git"
+      version: "0.1.0"
+      commit: "d96edf57a3f0c29fd4dcb2dc94276fcc918de547"
+      hash: "blake3:989d3e7ba483e5c010d3185e76f5995defdb54143ca7c2ea60b1230091756ec9"
+      path: "live2d_load"
+      deps: ["image", "live2d"]
+      caps: [.Fs]
+    }
+    LockedDep {
       name: "mcp"
       url: "https://github.com/anomalyco/blood.git"
       version: "0.1.0"
@@ -97,6 +125,14 @@ Lock {
       hash: "blake3:f100f2c5ecd7f5d72a682e2fef1eb601c3da48ea545c9463973704b392633b54"
       path: "pkg/schedule"
       caps: [.Clock]
+    }
+    LockedDep {
+      name: "spirv"
+      url: "https://github.com/kouzen-neo/live2d-blood.git"
+      version: "0.1.0"
+      commit: "d96edf57a3f0c29fd4dcb2dc94276fcc918de547"
+      hash: "blake3:17450b2e9ba1e0bd07ec52e249ca9ce730903045ed01b1fb1eac195b082cdf56"
+      path: "spirv"
     }
     LockedDep {
       name: "tls"
@@ -204,6 +240,15 @@ Lock {
       commit: "c3b7430d145ebedb7248e0b92a86780d14c8c211"
       hash: "blake3:31ef755682bc2da878b71a018b72d8f5aeb74424e2382530dba1ae7bb5067b59"
       path: "pkg/ui/tokens"
+    }
+    LockedDep {
+      name: "vulkan"
+      url: "https://github.com/kouzen-neo/live2d-blood.git"
+      version: "0.1.0"
+      commit: "d96edf57a3f0c29fd4dcb2dc94276fcc918de547"
+      hash: "blake3:2345d6b2368549dc85c770928de393137d45714ee5cc7037442c5beb513524e8"
+      path: "vulkan"
+      allow_ffi: true
     }
   ]
 }

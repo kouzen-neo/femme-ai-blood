@@ -71,15 +71,10 @@ It runs on Android 9 and newer with a 64-bit ARM processor. Drag with one finger
 
 | Package | What it does |
 | --- | --- |
-| `live2d` | reads models, motions, expressions and physics, and moves them |
-| `live2d_load` | opens a model folder |
-| `live2d_gpu` | draws a model with Vulkan |
-| `raster` | draws a model without a graphics card |
-| `spirv` | writes shaders |
-| `vulkan` | the part of Vulkan 1.0 needed here |
 | `chat_api` | streaming chat |
 | `door` | commands over a local socket |
 | `core` | Femme herself: scene, conversation, mood, settings and what is on the screen |
 | `app` | the desktop window, the CLI and MCP |
 | `phone` | the Android app |
-| `preview` | draws one picture to a file |
+
+Reading, moving and drawing the model is [live2d-blood](https://github.com/kouzen-neo/live2d-blood), fetched at the commit in `package.lock`.
