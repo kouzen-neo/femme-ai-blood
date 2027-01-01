@@ -1,0 +1,11 @@
+name: Idea
+description: Something Femme could do
+labels: [enhancement]
+body:
+  - type: textarea
+    id: idea
+    attributes:
+      label: What should she do
+      description: And when you would use it.
+    validations:
+      required: true

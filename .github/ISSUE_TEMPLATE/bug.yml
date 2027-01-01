@@ -1,0 +1,58 @@
+name: Bug report
+description: Something doesn't work as it should
+labels: [bug]
+body:
+  - type: textarea
+    id: what
+    attributes:
+      label: What happens
+      description: And what you expected instead.
+    validations:
+      required: true
+  - type: textarea
+    id: steps
+    attributes:
+      label: How to make it happen
+      placeholder: |
+        1. Open ...
+        2. Click ...
+    validations:
+      required: true
+  - type: input
+    id: version
+    attributes:
+      label: Version of Femme
+      description: At the bottom of Settings > Display.
+      placeholder: 0.2.0
+    validations:
+      required: true
+  - type: dropdown
+    id: package
+    attributes:
+      label: Which Femme
+      options:
+        - AppImage
+        - tar.gz
+        - Android app
+        - Built from source
+    validations:
+      required: true
+  - type: input
+    id: system
+    attributes:
+      label: System
+      description: Distribution and desktop, or phone and Android version.
+      placeholder: Arch Linux, Niri
+    validations:
+      required: true
+  - type: input
+    id: graphics
+    attributes:
+      label: Graphics card and driver
+      placeholder: Radeon RX 6600, Mesa 26.2
+  - type: textarea
+    id: output
+    attributes:
+      label: What Femme prints
+      description: Start her from a terminal. Remove your API key from anything you paste.
+      render: text
