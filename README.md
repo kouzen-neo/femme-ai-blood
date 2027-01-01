@@ -4,6 +4,14 @@ Femme on your desktop and your Android phone: a Live2D character you can chat wi
 
 The model files are not included.
 
+## Linux packages
+
+The release has an AppImage, which runs as it is, and a `.tar.gz`, the same as a folder; start `femme` in it. Either adds her to the application menu with `femme menu`, and takes her out with `femme menu remove`.
+
+They need an x86_64 processor, glibc 2.34 or newer and a graphics card with a Vulkan driver, so not Alpine. Tried on Ubuntu 22.04 and 24.04, Debian 12 and 13, Fedora 45, Arch, openSUSE Tumbleweed and Rocky Linux 9, each in a container with a software renderer.
+
+Build them with `linux/build.sh`; the top of the file says what it needs.
+
 ## Build
 
 Needs Blood 0.0.28, Clang 19 or newer, Vulkan and `libwgpu_native` v29 (see `pkg/ui/README.md` in Blood).
@@ -14,12 +22,12 @@ BLOOD_CC=clang blood build femme.main --release -o femme
 
 ## Set up
 
-Start `femme` once; it writes `~/.config/femme/settings.json`. Put the path of `Femme.model3.json` in `femme` there. The rest is under **Settings** in the window:
+Start `femme`. The first time it asks for the folder with `Femme.model3.json`, and keeps it in `~/.config/femme/settings.json`. The rest is under **Settings** in the window:
 
 - **AI**: the provider is Gemini, Anthropic or OpenAI compatible. Gemini and Anthropic need only an **API key** and a **Model**; any other server with the OpenAI chat API also its **Address**, such as `https://api.example.com/v1`. Each provider keeps its own. "Get models" lists what the server has and "Test" asks it for a word. Leave them empty to let an agent speak for Femme. The key can also come from `FEMME_API_KEY`, which is never saved. Here is also how many messages she reads each time, and whether older ones are kept as a summary; that takes one more request for about every 20 messages.
 - **Femme**: what she calls you, more about her in your words, her character, language, length of answers, and after how much silence she speaks first
 - **Display**: text size, background, time of day in the bar, frames per second, picture quality, and whether she opens as a window or as a companion
-- **Sound**: the music and how loud it is
+- **Sound**: the music and how loud it is. A `music.wav` (16-bit) in the folder of the model is played over and over; without one she has a quiet loop of her own.
 - **Memory**: her mood, the conversation and what she remembers about you. Clearing the conversation keeps what she remembers.
 
 `~/.config/femme/persona.md` says who she is and when she makes which face; the settings add to it.
@@ -30,7 +38,15 @@ Send a picture with **+** (needs `zenity` or `kdialog`) or paste one with Ctrl+V
 
 While she answers, **Send** turns into **Stop**. Under her last line are **Copy** and **Try again**; click any other line to copy it.
 
-**Companion** takes her out of the window and puts her on the desktop, over the other windows. Drag her to another place; she goes there when you let go. Turn the wheel to change her size, point at her to write, and double-click her to return to the window. This needs Wayland with layer-shell (Niri, Sway, Hyprland, KDE); elsewhere she gets a small window.
+**Companion** takes her out of the window and puts her on the desktop, over the other windows. Drag her to another place. Turn the wheel to change her size, point at her to write, and double-click her to return to the window.
+
+It works on:
+
+- Wayland with layer-shell, such as Niri, Sway, Hyprland, KDE and COSMIC
+- X11. Tried with GNOME's Mutter, KWin, Xfwm, Openbox, i3, bspwm, dwm and awesome, with and without a compositor.
+- GNOME on Wayland, which has no layer-shell: there Femme uses Xwayland by herself. Without Xwayland she gets a small window.
+
+Without a graphics card, the software renderer of Mesa 23.2 and older leaves her invisible on X11; the window with the chat works.
 
 
 Drag Femme to move her, turn the wheel over her to zoom, and double-click her to put her back. She keeps her place when the window changes size and when it opens again.

@@ -2,33 +2,35 @@
 namespace femme
 
 /// Players that take plain samples on their input, in the order they are tried.
-priv fn players() -> Vec<std.sys.Command> {
+priv fn players(song: femme_core.Song) -> Vec<std.sys.Command> {
+    let (rate, channels) = ("--rate=${song.rate}", "--channels=${song.channels}")
     let pulse = std.sys.command("pacat")
-    pulse.args = ["--playback", "--format=s16le", "--rate=24000", "--channels=1", "--latency-msec=200", "--client-name=Femme"]
+    pulse.args = ["--playback", "--format=s16le", rate.clone(), channels.clone(), "--latency-msec=200", "--client-name=Femme"]
     let pipewire = std.sys.command("pw-cat")
-    pipewire.args = ["--playback", "--raw", "--format=s16", "--rate=24000", "--channels=1", "-"]
+    pipewire.args = ["--playback", "--raw", "--format=s16", rate.clone(), channels.clone(), "-"]
     let alsa = std.sys.command("aplay")
-    alsa.args = ["-q", "-t", "raw", "-f", "S16_LE", "-r", "24000", "-c", "1"]
+    alsa.args = ["-q", "-t", "raw", "-f", "S16_LE", "-r", "${song.rate}", "-c", "${song.channels}"]
     [move pulse, move pipewire, move alsa]
 }
 
-/// Plays while the last word from `switch` was more than 0, that loud in percent, until it closes.
-pub fn play_music(switch: std.sync.Channel<u32>) needs { std.sys.Process } {
-    let song: Vec<u8> = []
+/// Plays while the last word from `switch` was more than 0, that loud in percent, until it closes. `model` is the file
+/// of her model.
+pub fn play_music(switch: std.sync.Channel<u32>, model: str) needs { std.sys.Process, std.sys.Fs } {
+    let song = femme_core.Song { rate: 0, channels: 0, samples: [] }
     while (try switch.recv()) is .Ok(first) {
         let loud = first
         if loud == 0 { continue }
-        if song.len() == 0 { song = femme_core.compose() }
-        for command in players() {
+        if song.samples.len() == 0 { song = femme_core.song_for(model) }
+        for command in players(song) {
             let child = std.sys.spawn_io(command, std.sys.SpawnOptions.piped()) catch { _ => continue }
             let at: u64 = 0
             loop {
                 if switch.try_recv() is .Ok(now) { loud = now }
                 if loud == 0 { break }
-                let end = std.num.min(at + 4800, song.len())
+                let end = std.num.min(at + song.part(), song.samples.len())
                 // waits while the player has enough
-                if (try child.write_all(femme_core.quieter(song[at..end], loud))) is .Err(_) { break }
-                at = if end == song.len() { 0 } else { end }
+                if (try child.write_all(femme_core.quieter(song.samples[at..end], loud))) is .Err(_) { break }
+                at = if end == song.samples.len() { 0 } else { end }
             }
             std.sys.IoChild.abort(move child)
             break

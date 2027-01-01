@@ -23,15 +23,56 @@ pub fn State.grow(mut s: State, times: f32) {
     s.settings.companion = Companion { height: std.f32.min(c.height * times, most), ..c }.sane()
 }
 
-/// Moves her by what she was carried and keeps her on the screen.
-pub fn State.put_down(mut s: State) -> bool {
-    let screen = s.screen
-    let .Some((dx, dy)) = s.carried else { return false }
-    s.carried = .None
+/// Where she stands after being carried by `dx` and `dy`, kept on the screen.
+priv fn State.moved(s: State, dx: f32, dy: f32) -> Companion {
     let size = s.panel()
     let c = s.settings.companion
-    s.settings.companion = Companion { right: kept_in(c.right.to_f32() - dx, screen.w - size.w), bottom: kept_in(c.bottom.to_f32() - dy, screen.h - size.h), ..c }
+    Companion { right: kept_in(c.right.to_f32() - dx, s.screen.w - size.w), bottom: kept_in(c.bottom.to_f32() - dy, s.screen.h - size.h), ..c }
+}
+
+/// Leaves her where she was carried.
+pub fn State.put_down(mut s: State) -> bool {
+    let .Some((dx, dy)) = s.carried else { return false }
+    s.carried = .None
+    s.settings.companion = s.moved(dx, dy)
     true
+}
+
+/// How far she is carried.
+fn State.gone(s: State) -> (f32, f32) { s.lifted ?? (s.held_x, s.held_y) }
+
+/// The pointer has her and has moved.
+pub fn State.held(s: State) -> bool { s.lifted is .Some(_) || s.held_x != 0.0 || s.held_y != 0.0 }
+
+fn State.let_go(mut s: State) {
+    if s.companion && s.held() { s.carried = .Some(s.gone()) }
+    s.lifted = .None
+    s.held_x = 0.0
+    s.held_y = 0.0
+}
+
+/// The upper left corner of her window on the screen, where she is carried now.
+pub fn State.corner(s: State) -> (f32, f32) {
+    let size = s.panel()
+    let (dx, dy) = s.gone()
+    let c = if s.carrying() { s.moved(dx, dy) } else { s.settings.companion }
+    (s.screen.w - size.w - c.right.to_f32(), s.screen.h - size.h - c.bottom.to_f32())
+}
+
+/// Everything in her window that isn't herself.
+pub fn beside_her() -> [ui.Id; 3] {
+    let chat = all().child("chat")
+    [chat.child("remark"), chat.child("words"), chat.child("entry")]
+}
+
+/// Her on a layer over the whole screen, where the pointer carries her.
+pub fn draw_carried(s: State, picture: ui.ImageId, mut v: ui.View<Msg>) {
+    let size = s.panel()
+    let (left, top) = s.corner()
+    let at = ui.Insets { left, top, right: 0.0, bottom: 0.0 }
+    v.col("carried", ui.Box { w: .Fill, h: .Fill, pad: at }) { mut v =>
+        if !picture.is_none() { v.image("femme", size, picture) }
+    }
 }
 
 /// Notes how long her last line stays.
@@ -46,11 +87,12 @@ fn companion(s: State, mut v: ui.View<Msg>) {
         v.stack("root", ui.Box { w: .Fill, h: .Fill }) { mut v =>
             v.stack("stage", ui.Box { w: .Fixed(p.stage_w), h: .Fixed(p.stage_h) }) { mut v =>
                 hold(mut v)
-                if !s.picture.is_none() { v.image("femme", ui.Size { w: p.stage_w, h: p.stage_h }, s.picture) }
+                if !s.picture.is_none() && !s.aloft { v.image("femme", ui.Size { w: p.stage_w, h: p.stage_h }, s.picture) }
             }
             on_her(mut v)
             v.col("chat", ui.Box { w: .Fixed(p.stage_w), h: .Fixed(p.stage_h), pad: ui.Insets.all(8.0), gap: 6.0, justify: .End }) { mut v =>
-                if s.carrying() { remark("Let go to put her here", mut v) }
+                if s.aloft || s.landing { return }
+                if s.carrying() && !s.follows && !s.free { remark("Let go to put her here", mut v) }
                 else if s.words { words(s, mut v) }
                 if s.pointer is .Some(_) || s.draft != "" || (s.focused && s.typing_in == entry()) {
                     v.row("entry", ui.Box { w: .Fill, h: .Hug, gap: 6.0, align: .Center, style: v.style(ui.Style { fade_enter: true, fade_exit: true }) }) { mut v => entry_field(s, mut v) }
@@ -65,7 +107,10 @@ fn companion(s: State, mut v: ui.View<Msg>) {
     } }
 }
 
-fn State.carrying(s: State) -> bool { s.companion && std.f32.abs(s.held_x) + std.f32.abs(s.held_y) >= CLICK }
+pub fn State.carrying(s: State) -> bool {
+    let (dx, dy) = s.gone()
+    s.companion && std.f32.abs(dx) + std.f32.abs(dy) >= CLICK
+}
 
 /// Something small in gray, such as that she is typing.
 priv fn remark(text: str, mut v: ui.View<Msg>) {
@@ -96,9 +141,17 @@ test "she is put where she was carried, on the screen" {
     s.carried = .Some((-60.0, -20.0))
     assert s.put_down()
     assert s.settings.companion.right == 160 && s.settings.companion.bottom == 70
+    s.held_x = -9000.0
+    s.held_y = 9000.0
+    let shown = s.moved(s.held_x, s.held_y)
     s.carried = .Some((-9000.0, 9000.0))
     assert s.put_down()
-    assert s.settings.companion.right == 1690 && s.settings.companion.bottom == 0
+    assert s.settings.companion.right == 1690 && s.settings.companion.bottom == 0 && shown == s.settings.companion
+    s.companion = true
+    s.lifted = .Some((-100.0, 0.0))
+    assert s.corner().0 == 1920.0 - s.panel().w - 1790.0 || s.corner().0 == 0.0
+    s.let_go()
+    assert s.carried == .Some((-100.0, 0.0)) && !s.held()
     s.settings.companion.bottom = 300
     s.grow(5.0)
     assert s.settings.companion.height == 780.0

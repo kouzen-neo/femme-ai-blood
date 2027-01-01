@@ -89,7 +89,7 @@ priv fn stage(s: State, p: Places, mut v: ui.View<Msg>) {
 /// Dragging her, and a click without a drag.
 fn hold(mut v: ui.View<Msg>) {
     v.on_drag { ev => match ev.kind {
-        .Start => .None
+        .Start => .Some(Msg.Grab { x: ev.x - ev.dx, y: ev.y - ev.dy })
         .Move => .Some(Msg.Held { dx: ev.dx, dy: ev.dy })
         .End => .Some(if std.f32.abs(ev.dx) + std.f32.abs(ev.dy) < CLICK { Msg.Touch { x: ev.x - ev.rect.x, y: ev.y - ev.rect.y } } else { Msg.LetGo })
         .Cancel => .Some(Msg.LetGo)

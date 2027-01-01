@@ -1,0 +1,45 @@
+#!/bin/sh
+# Starts Femme from a folder or an AppImage. "femme menu" adds her to the application menu,
+# "femme menu remove" takes her out again.
+here=$(dirname "$(readlink -f "$0")")
+
+if [ "$1" = menu ]; then
+    data=${XDG_DATA_HOME:-$HOME/.local/share}
+    entry=$data/applications/femme.desktop
+    icon=$data/icons/hicolor/scalable/apps/femme.svg
+    if [ "$2" = remove ]; then
+        rm -f "$entry" "$icon"
+        echo "Femme is no longer in the application menu."
+        exit 0
+    fi
+    program=${APPIMAGE:-$here/femme}
+    mkdir -p "$(dirname "$entry")" "$(dirname "$icon")" || exit 1
+    cp "$here/femme.svg" "$icon" || exit 1
+    # the value is quoted twice: once for the command, once for the file
+    quoted=$(printf '%s' "$program" | sed -e 's/[\\"`$]/\\\\&/g' -e 's/%/%%/g')
+    sed "s|^Exec=.*|Exec=\"$(printf '%s' "$quoted" | sed 's/[\\&|]/\\&/g')\"|" "$here/femme.desktop" > "$entry" || exit 1
+    echo "Femme is in the application menu. Run this again after moving $program."
+    exit 0
+fi
+
+# the system's own libraries come first, because its graphics driver was made for them
+known=$( (ldconfig -p || /sbin/ldconfig -p) 2>/dev/null)
+extra=
+for dir in "$here"/lib/spare/*/; do
+    name=$(basename "$dir")
+    case $known in *"$name "*) ;; *) extra=$extra${dir%/}: ;; esac
+done
+case $known in
+    *"libvulkan.so.1 "*) ;;
+    "") ;;
+    *)
+        text="Femme needs Vulkan. Install your graphics card's Vulkan driver and the Vulkan loader (vulkan-icd-loader, libvulkan1 or vulkan-loader)."
+        echo "femme: $text" >&2
+        [ -t 2 ] || zenity --error --title=Femme --text="$text" 2>/dev/null || kdialog --title Femme --error "$text" 2>/dev/null || notify-send Femme "$text" 2>/dev/null
+        exit 1 ;;
+esac
+if [ -n "$extra" ]; then
+    LD_LIBRARY_PATH=$extra$LD_LIBRARY_PATH
+    export LD_LIBRARY_PATH
+fi
+exec "$here/lib/femme" "$@"

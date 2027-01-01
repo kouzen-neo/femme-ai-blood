@@ -26,6 +26,29 @@ priv fn choose() -> Option<str> needs { std.sys.Process } {
     .Some((std.text.from_utf8_lossy(out)).trim_end().clone())
 }
 
+/// The path of a folder the person picked; empty when they changed their mind.
+fn choose_folder() -> Option<str> needs { std.sys.Process } {
+    let out: Vec<u8> = if there("zenity") {
+        run("zenity", ["--file-selection", "--directory", "--title=The folder with the model"]) ?? []
+    } else if there("kdialog") {
+        run("kdialog", ["--title", "The folder with the model", "--getexistingdirectory", "."]) ?? []
+    } else {
+        return .None
+    }
+    .Some((std.text.from_utf8_lossy(out)).trim_end().clone())
+}
+
+/// Says what went wrong to someone who started Femme without a terminal.
+fn tell(text: str) needs { std.sys.Process } {
+    let _ = if there("zenity") {
+        run("zenity", ["--error", "--no-markup", "--title=Femme", "--text=$text"])
+    } else if there("kdialog") {
+        run("kdialog", ["--title", "Femme", "--error", text.clone()])
+    } else {
+        run("notify-send", ["Femme", text.clone()])
+    }
+}
+
 /// A copied picture, on Wayland or X11.
 priv fn copied() -> Option<Vec<u8>> needs { std.sys.Process } {
     for kind in ["image/png", "image/jpeg", "image/webp"] {

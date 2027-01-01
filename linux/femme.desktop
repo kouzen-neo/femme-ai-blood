@@ -1,0 +1,9 @@
+[Desktop Entry]
+Type=Application
+Name=Femme
+Comment=Chat with Femme
+Exec=femme
+Icon=femme
+Terminal=false
+Categories=Network;Chat;
+StartupWMClass=femme

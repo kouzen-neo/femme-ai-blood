@@ -5,10 +5,18 @@ namespace femme
 priv struct LayerRequest { layer: u32, anchors: u32, top: i32, right: i32, bottom: i32, left: i32, zone: i32, keyboard: u32, output: u32 }
 
 /// The same call `ui.Window.open_layer` makes; `ui.app.Runner` opens its windows without it.
-pub extern service Layer { fn stage(request: [LayerRequest]) = "blood_linux_stage_layer" }
+pub extern service Layer {
+    fn stage(request: [LayerRequest]) = "blood_linux_stage_layer"
+    fn active(window: u64) -> u64 = "blood_linux_layer_active"
+}
 
 /// Places the next panel that opens. Other windows don't look at it.
 fn place_panel(c: femme_core.Companion) needs { Layer } {
     // over the other windows, at the lower and the right edge, with the keyboard when it is clicked
     Layer.stage([LayerRequest { layer: 2, anchors: 2 | 8, top: 0, right: c.right, bottom: c.bottom, left: 0, zone: -1, keyboard: 2, output: std.u32.MAX }])
+}
+
+/// The same for the layer she is carried on: the whole screen, over everything, without the keyboard.
+fn place_sky() needs { Layer } {
+    Layer.stage([LayerRequest { layer: 3, anchors: 1 | 2 | 4 | 8, top: 0, right: 0, bottom: 0, left: 0, zone: -1, keyboard: 0, output: std.u32.MAX }])
 }

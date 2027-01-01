@@ -1,0 +1,282 @@
+/// What the desktop can do, and the X server's side of Femme without her window.
+namespace femme
+
+/// The parts of libc, libxcb and libxcb-shape that are used here. Addresses are plain numbers.
+pub extern service Wire {
+    priv fn free(at: u64) = "free"
+    priv fn copy(@ptr mut to: [u8], from: u64, size: u64) -> u64 = "memcpy"
+    priv fn getpid() -> i32 = "getpid"
+    fn isatty(fd: i32) -> i32 = "isatty"
+    priv fn unsetenv(@ptr name: [u8]) -> i32 = "unsetenv"
+
+    priv fn connect(display: u64, screen: u64) -> u64 = "xcb_connect"
+    priv fn disconnect(c: u64) = "xcb_disconnect"
+    priv fn has_error(c: u64) -> i32 = "xcb_connection_has_error"
+    priv fn setup(c: u64) -> u64 = "xcb_get_setup"
+    priv fn screens(setup: u64) -> u64 = "xcb_setup_roots_iterator"
+    priv fn flush(c: u64) -> i32 = "xcb_flush"
+    priv fn atom(c: u64, only: u8, size: u16, @ptr name: [u8]) -> u32 = "xcb_intern_atom"
+    priv fn atom_reply(c: u64, asked: u32, error: u64) -> u64 = "xcb_intern_atom_reply"
+    priv fn pointer(c: u64, window: u32) -> u32 = "xcb_query_pointer"
+    priv fn pointer_reply(c: u64, asked: u32, error: u64) -> u64 = "xcb_query_pointer_reply"
+    priv fn owner(c: u64, selection: u32) -> u32 = "xcb_get_selection_owner"
+    priv fn owner_reply(c: u64, asked: u32, error: u64) -> u64 = "xcb_get_selection_owner_reply"
+    priv fn property(c: u64, drop: u8, window: u32, name: u32, kind: u32, from: u32, words: u32) -> u32 = "xcb_get_property"
+    priv fn property_reply(c: u64, asked: u32, error: u64) -> u64 = "xcb_get_property_reply"
+    priv fn set_property(c: u64, mode: u8, window: u32, name: u32, kind: u32, bits: u8, count: u32, @ptr data: [u32]) -> u32 = "xcb_change_property"
+    priv fn send(c: u64, on: u8, window: u32, mask: u32, @ptr event: [u32]) -> u32 = "xcb_send_event"
+    priv fn spot(c: u64, from: u32, to: u32, x: i16, y: i16) -> u32 = "xcb_translate_coordinates"
+    priv fn spot_reply(c: u64, asked: u32, error: u64) -> u64 = "xcb_translate_coordinates_reply"
+    priv fn configure(c: u64, window: u32, mask: u16, @ptr values: [u32]) -> u32 = "xcb_configure_window"
+    priv fn attributes(c: u64, window: u32, mask: u32, @ptr values: [u32]) -> u32 = "xcb_change_window_attributes"
+    priv fn size(c: u64, window: u32) -> u32 = "xcb_get_geometry"
+    priv fn size_reply(c: u64, asked: u32, error: u64) -> u64 = "xcb_get_geometry_reply"
+    priv fn tree(c: u64, window: u32) -> u32 = "xcb_query_tree"
+    priv fn tree_reply(c: u64, asked: u32, error: u64) -> u64 = "xcb_query_tree_reply"
+    priv fn shape(c: u64, how: u8, kind: u8, order: u8, window: u32, x: i16, y: i16, count: u32, @ptr boxes: [u16]) -> u32 = "xcb_shape_rectangles"
+}
+
+priv fn bytes_at(at: u64, size: u64) -> Vec<u8> needs { Wire } {
+    let out = Vec.filled(size, 0u8)
+    if size > 0 { let _ = Wire.copy(mut out, at, size) }
+    out
+}
+
+/// A reply's first 32 bytes, which are all there when it came.
+priv fn reply(at: u64) -> Option<Vec<u8>> needs { Wire } {
+    if at == 0 { return .None }
+    let out = bytes_at(at, 32)
+    Wire.free(at)
+    .Some(move out)
+}
+
+priv fn half(b: [u8], at: u64) -> u16 { b[at].to_u16() | (b[at + 1].to_u16() << 8) }
+
+/// A connection of its own to the X server, next to the one her windows have.
+pub struct Server {
+    c: u64
+    root: u32
+    /// The size of all screens together, in pixels.
+    w: f32
+    h: f32
+    /// Her panel, once it was found; 0 until then.
+    panel: u32 = 0
+    /// The window that was looked for; a new panel is looked for again.
+    priv sought: u64 = 0
+    /// Where the panel was sent last, in pixels.
+    priv sent: Option<Spot> = .None
+    /// How many more frames it is looked after whether the panel got there.
+    priv watch: u32 = 0
+    /// Whether something blends windows. Without it her surroundings would be black.
+    blends: bool = true
+}
+
+pub fn Server.none() -> Server { Server { c: 0, root: 0, w: 0.0, h: 0.0 } }
+
+pub fn Server.open() -> Option<Server> needs { Wire } {
+    let c = Wire.connect(0, 0)
+    if Wire.has_error(c) != 0 {
+        Wire.disconnect(c)
+        return .None
+    }
+    let screen = bytes_at(Wire.screens(Wire.setup(c)), 24)
+    .Some(Server { c, root: std.bytes.load_u32_le(screen, 0), w: half(screen, 20).to_f32(), h: half(screen, 22).to_f32() })
+}
+
+pub fn Server.close(x: Server) needs { Wire } { Wire.disconnect(x.c) }
+
+priv fn Server.atom(x: Server, name: str) -> u32 needs { Wire } {
+    let got = reply(Wire.atom_reply(x.c, Wire.atom(x.c, 0, name.len().to_u16(), std.bytes.of_str(name)), 0)) ?? return 0
+    std.bytes.load_u32_le(got, 8)
+}
+
+/// Where the pointer is on the screens, in pixels.
+pub fn Server.pointer(x: Server) -> Option<(f32, f32)> needs { Wire } {
+    let got = reply(Wire.pointer_reply(x.c, Wire.pointer(x.c, x.root), 0)) ?? return .None
+    .Some((half(got, 16).to_i16().to_f32(), half(got, 18).to_i16().to_f32()))
+}
+
+/// A property of 32 bit values.
+priv fn Server.values(x: Server, window: u32, name: str) -> Vec<u32> needs { Wire } {
+    let at = Wire.property_reply(x.c, Wire.property(x.c, 0, window, x.atom(name), 0, 0, 4096), 0)
+    if at == 0 { return [] }
+    let head = bytes_at(at, 32)
+    let n = if head[1] == 32 { std.bytes.load_u32_le(head, 16).to_u64() } else { 0 }
+    let all = bytes_at(at + 32, n * 4)
+    Wire.free(at)
+    [std.bytes.load_u32_le(all, i * 4) for i in 0..n]
+}
+
+/// Finds her panel while it is still hidden and has the window manager treat it as a part of the desktop.
+/// Afterwards it is too late: some look at a window only when it appears, and GNOME loses track of one
+/// whose frame goes away. `false` while the panel isn't there.
+pub fn Server.dress(mut x: Server, window: u64) -> bool needs { Wire } {
+    if x.sought != window { x.panel = 0 }
+    x.sought = window
+    if x.panel != 0 { return true }
+    let me = Wire.getpid().to_u32()
+    let utility = x.atom("_NET_WM_WINDOW_TYPE_UTILITY")
+    let kind = x.atom("_NET_WM_WINDOW_TYPE")
+    for child in x.children() {
+        if x.values(child, "_NET_WM_PID").contains(me) && x.values(child, "_NET_WM_WINDOW_TYPE").contains(utility) { x.panel = child }
+    }
+    if x.panel == 0 { return false }
+    x.sent = .None
+    // "decorations" is the only hint given, and it is none
+    let hints = x.atom("_MOTIF_WM_HINTS")
+    let _ = Wire.set_property(x.c, 0, x.panel, hints, hints, 32, 5, [2, 0, 0, 0, 0])
+    // tiling window managers let a dialog float
+    let _ = Wire.set_property(x.c, 0, x.panel, kind, 4, 32, 2, [utility, x.atom("_NET_WM_WINDOW_TYPE_DIALOG")])
+    x.blends = x.is_blending()
+    // no background (1), or it would flash up black where her outline grows
+    if !x.blends { let _ = Wire.attributes(x.c, x.panel, 1, [0]) }
+    let _ = Wire.flush(x.c)
+    true
+}
+
+priv fn Server.children(x: Server) -> Vec<u32> needs { Wire } {
+    let at = Wire.tree_reply(x.c, Wire.tree(x.c, x.root), 0)
+    if at == 0 { return [] }
+    let n = half(bytes_at(at, 32), 16).to_u64()
+    let all = bytes_at(at + 32, n * 4)
+    Wire.free(at)
+    [std.bytes.load_u32_le(all, i * 4) for i in 0..n]
+}
+
+/// Over the other windows, on every workspace, and in no list of windows. Only a window that is shown
+/// can ask for it.
+pub fn Server.keep_over(x: Server) needs { Wire } {
+    let state = x.atom("_NET_WM_STATE")
+    for what in ["ABOVE", "STICKY", "SKIP_TASKBAR", "SKIP_PAGER"] {
+        // a client message (33) of 32 bit values: add it, asked by a normal program
+        let _ = Wire.send(x.c, 0, x.root, 0x180000, [33 | (32 << 8), x.panel, state, 1, x.atom("_NET_WM_STATE_$what"), 0, 1, 0])
+    }
+    let _ = Wire.flush(x.c)
+}
+
+/// A place on the screens and a size, in pixels.
+@derive(Copy, Eq)
+pub struct Spot { left: i32, top: i32, w: u32, h: u32 }
+
+/// Puts the panel there.
+pub fn Server.place(mut x: Server, to: Spot) needs { Wire } {
+    let hints = x.values(x.panel, "WM_NORMAL_HINTS")
+    if hints.len() == 18 {
+        let wanted = hints.clone()
+        // GNOME lets a window move itself only when it says that its program placed it (4). One with the
+        // same least (16) and largest (32) size floats in every tiling window manager.
+        wanted[0] = wanted[0] | 4 | 16 | 32
+        for (at, n) in [(5u64, to.w), (6, to.h), (7, to.w), (8, to.h)] { wanted[at] = n }
+        if wanted != hints {
+            // WM_NORMAL_HINTS (40) of the type WM_SIZE_HINTS (41)
+            let _ = Wire.set_property(x.c, 0, x.panel, 40, 41, 32, 18, wanted)
+            x.sent = .None
+        }
+    }
+    if x.sent != .Some(to) { x.watch = WATCHED }
+    if x.watch == 0 { return }
+    x.watch -= 1
+    if x.sent == .Some(to) && x.spot() == .Some(to) { return }
+    x.sent = .Some(to)
+    let _ = Wire.configure(x.c, x.panel, 15, [(to.left.to_i64() & 0xffffffff).to_u32(), (to.top.to_i64() & 0xffffffff).to_u32(), to.w, to.h])
+    let _ = Wire.flush(x.c)
+}
+
+/// A window manager that is busy, such as with a click, may miss a move. It is not watched for longer,
+/// so that the person can move her with the window manager too.
+priv const WATCHED: u32 = 30
+
+/// Where the panel is now.
+priv fn Server.spot(x: Server) -> Option<Spot> needs { Wire } {
+    let at = reply(Wire.spot_reply(x.c, Wire.spot(x.c, x.panel, x.root, 0, 0), 0)) ?? return .None
+    let size = reply(Wire.size_reply(x.c, Wire.size(x.c, x.panel), 0)) ?? return .None
+    .Some(Spot { left: half(at, 12).to_i16().to_i32(), top: half(at, 14).to_i16().to_i32(), w: half(size, 16).to_u32(), h: half(size, 18).to_u32() })
+}
+
+priv fn Server.is_blending(x: Server) -> bool needs { Wire } {
+    let got = reply(Wire.owner_reply(x.c, Wire.owner(x.c, x.atom("_NET_WM_CM_S0")), 0)) ?? return true
+    std.bytes.load_u32_le(got, 8) != 0
+}
+
+/// Cuts the panel out along `boxes`, each its place and size in pixels.
+pub fn Server.cut(x: Server, boxes: Vec<u16>) needs { Wire } {
+    if x.panel == 0 || boxes.len() == 0 { return }
+    let _ = Wire.shape(x.c, 0, 0, 0, x.panel, 0, 0, (boxes.len() / 4).to_u32(), boxes)
+    let _ = Wire.flush(x.c)
+}
+
+/// The parts of a picture that are more there than not, as one box for each run of points in a row.
+fn outline(rgba: [u8], w: u64, h: u64) -> Vec<u16> {
+    let out: Vec<u16> = []
+    if rgba.len() < w * h * 4 { return out }
+    for y in 0..h {
+        let x: u64 = 0
+        while x < w {
+            if rgba[(y * w + x) * 4 + 3] < 128 {
+                x += 1
+                continue
+            }
+            let from = x
+            while x < w && rgba[(y * w + x) * 4 + 3] >= 128 { x += 1 }
+            for n in [from, y, x - from, 1] { out.push(n.to_u16()) }
+        }
+    }
+    out
+}
+
+/// What a Wayland compositor says it can do, as it was sent; empty when it can't be asked.
+priv fn offers() -> std.bytes.Bytes needs { std.sys.Env, std.sys.Unix, std.sys.Net } {
+    let heard = std.bytes.Bytes.new()
+    let name = std.sys.Env.var_non_empty("WAYLAND_DISPLAY") ?? return heard
+    let path = if name.starts_with("/") { name.clone() } else { "${std.sys.Env.var_non_empty("XDG_RUNTIME_DIR") ?? return heard}/$name" }
+    let fd = (try std.sys.Unix.connect(path)).ok() ?? return heard
+    // wl_display.get_registry as 2, and wl_display.sync as 3, which answers last
+    let ask = std.bytes.Bytes.new()
+    for word in [1u32, (12 << 16) | 1, 2, 1, 12 << 16, 3] { ask.push_u32_le(word) }
+    if (try std.sys.Net.send(fd, ask.view_of())) is .Ok(_) {
+        while !answered(heard.view_of()) {
+            let n = (try std.sys.Net.recv(fd, mut heard)).ok() ?? break
+            if n == 0 { break }
+        }
+    }
+    std.sys.Net.close_quiet(move fd)
+    heard
+}
+
+/// Whether the messages reach the answer for object 3.
+priv fn answered(b: [u8]) -> bool {
+    let at: u64 = 0
+    while at + 8 <= b.len() {
+        if std.bytes.load_u32_le(b, at) == 3 { return true }
+        let size = (std.bytes.load_u32_le(b, at + 4) >> 16).to_u64()
+        if size < 8 { return true }
+        at += size
+    }
+    false
+}
+
+/// Turns to the X server where the Wayland compositor has no layers, as on GNOME: a window can't be
+/// placed there, and gets no frame either. `.None` where Wayland or nothing else is used.
+pub fn choose_desktop() -> Option<Server> needs { std.sys.Env, std.sys.Unix, std.sys.Net, Wire } {
+    let all = std.text.from_utf8_lossy(offers().view_of())
+    if all.contains("zwlr_layer_shell_v1") { return .None }
+    let x = Server.open() ?? return .None
+    // her windows look at the same variable
+    let _ = Wire.unsetenv(std.bytes.of_str("WAYLAND_DISPLAY\0"))
+    .Some(x)
+}
+
+test "the outline has a box for each run" {
+    let p: Vec<u8> = []
+    for a in [0u8, 255, 200, 0, 255, 0, 0, 0] { for v in [9u8, 9, 9, a] { p.push(v) } }
+    assert outline(p, 4, 2) == [1, 0, 2, 1, 0, 1, 1, 1]
+    assert outline(p, 400, 2).len() == 0
+}
+
+test "the compositor is heard out" {
+    let b = std.bytes.Bytes.new()
+    for w in [2u32, 16 << 16, 7, 7] { b.push_u32_le(w) }
+    assert !answered(b.view_of())
+    for w in [3u32, 12 << 16, 1] { b.push_u32_le(w) }
+    assert answered(b.view_of())
+}

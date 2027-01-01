@@ -80,7 +80,7 @@ pub fn play(env: u64, class: u64, line: u64) {
     let _ = (env, class)
     let taken = std.hot.try_box_into_inner<Line>(line)
     if move taken is .Some(l) {
-        provide { AAudio } { std.sync.Shared.with(l.wires) { w => play_music(w.music) } }
+        provide { AAudio, std.sys.Host } { std.sync.Shared.with(l.wires) { w => play_music(w.music, std.sys.Env.var_non_empty("FEMME_MODEL") ?? "") } }
         hang_up(move l)
     }
 }

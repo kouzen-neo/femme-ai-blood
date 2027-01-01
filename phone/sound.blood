@@ -20,18 +20,17 @@ shareable extern service AAudio {
 const SIXTEEN_BIT: i32 = 1
 const MEDIA: i32 = 1
 const MUSIC: i32 = 2
-const FRAMES: u64 = 2400
 
-priv fn stream() -> Option<u64> needs { AAudio } {
+priv fn stream(song: femme_core.Song) -> Option<u64> needs { AAudio } {
     let b: u64 = 0
     if AAudio.builder(mut b) != 0 { return .None }
-    AAudio.rate(b, femme_core.RATE.to_i32())
-    AAudio.channels(b, 1)
+    AAudio.rate(b, song.rate.to_i32())
+    AAudio.channels(b, song.channels.to_i32())
     AAudio.format(b, SIXTEEN_BIT)
     AAudio.usage(b, MEDIA)
     AAudio.content(b, MUSIC)
     // half a second ahead, so a busy phone does not break the music up
-    AAudio.capacity(b, (femme_core.RATE / 2.0).to_i32())
+    AAudio.capacity(b, (song.rate / 2).to_i32())
     let s: u64 = 0
     let opened = AAudio.open(b, mut s)
     let _ = AAudio.forget(b)
@@ -40,19 +39,21 @@ priv fn stream() -> Option<u64> needs { AAudio } {
         let _ = AAudio.close(s)
         return .None
     }
-    let _ = AAudio.ahead(s, (femme_core.RATE / 2.0).to_i32())
+    let _ = AAudio.ahead(s, (song.rate / 2).to_i32())
     .Some(s)
 }
 
-/// Plays while the last word from `switch` was more than 0, that loud in percent, until it closes.
-pub fn play_music(switch: std.sync.Channel<u32>) needs { AAudio } {
-    let song: Vec<u8> = []
+/// Plays while the last word from `switch` was more than 0, that loud in percent, until it closes. `model` is the file
+/// of her model.
+pub fn play_music(switch: std.sync.Channel<u32>, model: str) needs { AAudio, std.sys.Fs } {
+    let song = femme_core.Song { rate: 0, channels: 0, samples: [] }
     let at: u64 = 0
     while (try switch.recv()) is .Ok(first) {
         let loud = first
-        if loud > 0 && song.len() == 0 { song = femme_core.compose() }
+        if loud > 0 && song.samples.len() == 0 { song = femme_core.song_for(model) }
         while loud > 0 {
-            let s = stream() ?? break
+            let s = stream(song) ?? break
+            let frame = (song.channels * 2).to_u64()
             loop {
                 match switch.try_recv() {
                     .Ok(now) => { loud = now }
@@ -60,12 +61,12 @@ pub fn play_music(switch: std.sync.Channel<u32>) needs { AAudio } {
                     .Err(.Empty) => {}
                 }
                 if loud == 0 { break }
-                let end = std.num.min(at + FRAMES * 2, song.len())
-                let wrote = AAudio.write(s, femme_core.quieter(song[at..end], loud), ((end - at) / 2).to_i32(), 1_000_000_000)
+                let end = std.num.min(at + song.part(), song.samples.len())
+                let wrote = AAudio.write(s, femme_core.quieter(song.samples[at..end], loud), ((end - at) / frame).to_i32(), 1_000_000_000)
                 // headphones were pulled out, or the like: open the new way out
                 if wrote < 0 { break }
-                at += wrote.to_u64() * 2
-                if at >= song.len() { at = 0 }
+                at += wrote.to_u64() * frame
+                if at >= song.samples.len() { at = 0 }
             }
             let _ = AAudio.close(s)
         }

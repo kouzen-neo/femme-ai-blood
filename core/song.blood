@@ -1,8 +1,8 @@
-/// Quiet bar music, made here.
+/// The bar music: a file next to the model, or a quiet loop made here.
 namespace femme_core
 
-/// Samples a second, one channel.
-pub const RATE: f32 = 24000.0
+/// Samples a second of the loop made here, which has one channel.
+const RATE: f32 = 24000.0
 /// Seconds of a beat.
 const BEAT: f32 = 0.9
 const BARS: u64 = 16
@@ -94,6 +94,69 @@ test "the loop is quiet and never clips" {
         i += 2
     }
     assert most > 4000 && most < 30000
+}
+
+/// Signed 16-bit samples that are played over and over.
+pub struct Song { rate: u32, channels: u32, samples: Vec<u8> }
+
+/// Bytes of a tenth of a second.
+pub fn Song.part(s: Song) -> u64 { (s.rate / 10 * s.channels * 2).to_u64() }
+
+const MUSIC: str = "music.wav"
+
+/// `music.wav` from the folder of the model, or the loop made here when there is none that can be played.
+pub fn song_for(model: str) -> Song needs { std.sys.Fs } {
+    let end = model.len()
+    let b = std.bytes.of_str(model)
+    while end > 0 && b[end - 1] != 47 { end -= 1 }
+    let file = (try std.sys.Fs.read("${model[0..end]}$MUSIC")).ok() ?? []
+    read_wav(file) ?? Song { rate: RATE.to_u32(), channels: 1, samples: compose() }
+}
+
+/// Plain 16-bit samples with one or two channels; nothing else is understood.
+priv fn read_wav(b: [u8]) -> Option<Song> {
+    if b.len() < 12 || b[0..4] != std.bytes.of_str("RIFF") || b[8..12] != std.bytes.of_str("WAVE") { return .None }
+    let at: u64 = 12
+    let rate: u32 = 0
+    let channels: u32 = 0
+    while at + 8 <= b.len() {
+        let size = std.bytes.load_u32_le(b, at + 4).to_u64()
+        let from = at + 8
+        let name = b[at..at + 4]
+        if name == std.bytes.of_str("fmt ") {
+            if size < 16 || from + 16 > b.len() { return .None }
+            // the kind of samples and the channels share a word, as do the frame and the bits
+            let kind = std.bytes.load_u32_le(b, from)
+            if kind & 0xffff != 1 || std.bytes.load_u32_le(b, from + 12) >> 16 != 16 { return .None }
+            channels = kind >> 16
+            rate = std.bytes.load_u32_le(b, from + 4)
+        } else if name == std.bytes.of_str("data") {
+            if channels == 0 || channels > 2 || rate < 8000 || rate > 192000 { return .None }
+            let frame = (channels * 2).to_u64()
+            // a file that was cut off is played as far as it goes
+            let count = std.num.min(size, b.len() - from) / frame * frame
+            if count == 0 { return .None }
+            return .Some(Song { rate, channels, samples: b[from..from + count].to_vec() })
+        }
+        at = from + size + size % 2
+    }
+    .None
+}
+
+test "a wave file is read past what isn't needed, and a strange one isn't read" {
+    let file = std.bytes.Bytes.new()
+    file.push_bytes(std.bytes.of_str("RIFF"))
+    file.push_u32_le(0)
+    file.push_bytes(std.bytes.of_str("WAVELIST"))
+    file.push_u32_le(3)
+    file.push_bytes(std.bytes.of_str("abc_fmt "))
+    for v in [16u32, (2 << 16) | 1, 48000, 192000, (16 << 16) | 4] { file.push_u32_le(v) }
+    file.push_bytes(std.bytes.of_str("data"))
+    for v in [400u32, 1, 2] { file.push_u32_le(v) }
+    let song = read_wav(file.view_of()) ?? Song { rate: 0, channels: 0, samples: [] }
+    assert song.rate == 48000 && song.channels == 2 && song.samples == [1, 0, 0, 0, 2, 0, 0, 0] && song.part() == 19200
+    assert read_wav(file.view_of()[0..40]) is .None
+    assert read_wav(std.bytes.of_str("ID3")) is .None
 }
 
 /// The same samples at `loud` percent.

@@ -6,7 +6,7 @@ set -euo pipefail
 cd "$(dirname "$0")/.."
 model=$(realpath "$1"); out=$(realpath -m "$2"); work=phone/build; tools=$ANDROID_BUILD_TOOLS
 strip=("$ANDROID_NDK_HOME"/toolchains/llvm/prebuilt/*/bin/llvm-strip)
-version=$(git rev-list --count HEAD)
+version=$(git rev-list --count HEAD); name=$(grep -om1 '^## [0-9.]*' CHANGELOG.md | cut -c4-)
 
 # The official Android host has to lie inside the package; take the one package.lock names.
 cached() { echo "${BLOOD_PKG_CACHE:-$HOME/.cache/blood/v1/pkgs}/$(grep -A5 "name: \"$1\"\$" package.lock | grep -o 'blake3:[0-9a-f]*' | head -1 | cut -d: -f2)"; }
@@ -28,7 +28,7 @@ mkdir -p "$work/res/mipmap-xxhdpi"; cp -r phone/res/. "$work/res/"; cp "$model/i
 cp -r "$model" "$work/assets/Femme.new"; rm -r "$work/assets/Femme" 2>/dev/null || true; mv "$work/assets/Femme.new" "$work/assets/Femme"
 "$tools/aapt2" compile --dir "$work/res" -o "$work/res.zip"
 "$tools/aapt2" link -o "$work/bare.apk" -I "$ANDROID_JAR" --manifest phone/AndroidManifest.xml -A "$work/assets" \
-    --min-sdk-version 28 --target-sdk-version 36 --version-code "$version" --version-name "0.$version" "$work/res.zip"
+    --min-sdk-version 28 --target-sdk-version 36 --version-code "$version" --version-name "$name" "$work/res.zip"
 (cd "$work/apk" && zip -q -0 -X ../bare.apk lib/arm64-v8a/libfemme.so && zip -q -X ../bare.apk classes.dex)
 "$tools/zipalign" -f -P 16 4 "$work/bare.apk" "$out"
 if [ -n "${KEYSTORE:-}" ]; then "$tools/apksigner" sign --ks "$KEYSTORE" --ks-pass "file:$KEYSTORE_PASS_FILE" "$out"; fi

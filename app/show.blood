@@ -3,16 +3,37 @@ namespace femme
 
 /// A moved companion is a new window: one that is open can't be moved on Wayland.
 @derive(Copy, Eq)
-enum Pane { Window, Companion { turn: u32 } }
+enum Pane { Window, Companion { turn: u32 }, Sky }
+
+/// The layer that shows her while she is carried. It is there a few frames longer than needed at both
+/// ends, because a new window takes a moment to show its first picture.
+@derive(Copy, Eq)
+enum Flight { None, Up { frames: u32 }, Down { frames: u32 } }
+
+const OVERLAP: u32 = 3
 
 /// What the windows are drawn from.
-struct Desk { s: femme_core.State, turn: u32 }
+struct Desk {
+    s: femme_core.State
+    turn: u32
+    flight: Flight = .None
+    flying: ui.ImageId = ui.ImageId.none()
+    /// The corner of the screen her panel is on, among all screens.
+    screen_at: ui.app.Point = ui.app.Point { x: 0.0, y: 0.0 }
+    /// Where the pointer took her, in pixels.
+    grip: Option<(f32, f32)> = .None
+    /// Turns since her panel was made ready to appear, up to 3; only an X server needs that.
+    dressed: u32 = 0
+}
 
 fn Desk.pane(d: Desk) -> Pane { if d.s.companion { .Companion { turn: d.turn } } else { .Window } }
 
 priv fn shell(d: Desk, mut sh: ui.app.Shell<Pane, femme_core.Msg>) {
     if d.s.companion {
-        sh.window_with(d.pane(), "Femme", ui.app.WindowSpec { kind: .FloatingPanel { size: d.s.panel(), close: .Close } })
+        let (x, y) = d.s.corner()
+        let origin: Option<ui.app.Point> = if d.s.free { .Some(ui.app.Point { x: d.screen_at.x + x, y: d.screen_at.y + y }) } else { .None }
+        sh.window_with(d.pane(), "Femme", ui.app.WindowSpec { kind: .FloatingPanel { size: d.s.panel(), origin, close: .Close, visible: !d.s.free || d.dressed > 0 } })
+        if d.flight != .None { sh.window_with(.Sky, "Femme", ui.app.WindowSpec { kind: .OverlayHud { size: d.s.screen, ignores_mouse: true } }) }
     } else {
         sh.window(d.pane(), "Femme", 1080.0, 720.0)
     }
@@ -41,24 +62,77 @@ priv fn fit(mut s: femme_core.State, win: ui.Window) needs { ui.WindowHost } {
     femme_core.fit_text(mut s) { t, size => win.measure_text(t, size, 0, "") }
 }
 
-priv fn screen_of(handle: u64) -> ui.Size needs { ui.WindowHost } {
+/// Notes the screen of a window.
+priv fn Desk.look(mut d: Desk, handle: u64) needs { ui.WindowHost } {
     let slot: [ui.DisplayMetrics; 1] = [ui.DisplayMetrics.zero()]
-    if ui.WindowHost.window_display(handle, mut slot) != 1 { return ui.Size { w: 1920.0, h: 1080.0 } }
+    if ui.WindowHost.window_display(handle, mut slot) != 1 { return }
     let at = std.simd.f32x4.to_array(slot[0].frame)
-    ui.Size { w: at[2], h: at[3] }
+    d.screen_at = ui.app.Point { x: at[0], y: at[1] }
+    d.s.screen = ui.Size { w: at[2], h: at[3] }
+}
+
+/// The corner of her window in pixels.
+priv fn Desk.stand(d: Desk, scale: f32) -> (i32, i32) {
+    let (x, y) = d.s.corner()
+    (std.f32.round((d.screen_at.x + x) * scale).to_i32(), std.f32.round((d.screen_at.y + y) * scale).to_i32())
+}
+
+/// Has her window go along with the pointer. What the window hears of it is no help, since that is
+/// counted from the window.
+priv fn Desk.drag(mut d: Desk, x: Server, scale: f32) needs { Wire } {
+    if !d.s.companion || !d.s.held() {
+        d.grip = .None
+        return
+    }
+    let (px, py) = x.pointer() ?? return
+    let (left, top) = d.stand(scale)
+    let (x0, y0) = d.s.grab ?? (0.0, 0.0)
+    let (gx, gy) = d.grip ?? (left.to_f32() + x0 * scale, top.to_f32() + y0 * scale)
+    d.grip = .Some((gx, gy))
+    d.s.lifted = .Some(((px - gx) / scale, (py - gy) / scale))
+}
+
+/// Cuts her out of her window where nothing blends it with what is behind.
+priv fn cut_out(mut r: ui.app.Runner<Pane, femme_core.Msg>, d: Desk, x: Server, scene: femme_core.Scene, scale: f32) needs { Wire } {
+    let boxes = outline(scene.picture, scene.w.to_u64(), scene.h.to_u64())
+    let slot = r.find_slot(d.pane()) ?? return
+    let taken = r.take_slot(slot)
+    if move taken is .Some(w) {
+        defer r.restore_slot(slot, move w)
+        for id in femme_core.beside_her() {
+            let b = w.session.scene.rect_of(id) ?? continue
+            for n in [b.x, b.y, b.w, b.h] { boxes.push(std.f32.max(n * scale, 0.0).to_u16()) }
+        }
+    }
+    x.cut(boxes)
 }
 
 /// Changes between the two windows and puts her where she was carried.
 priv fn Desk.rearrange(mut d: Desk) {
-    let moved = d.s.companion && d.s.put_down()
+    let moved = d.s.companion && d.s.put_down() && !d.s.free
     if !moved && d.s.companion == d.s.to_companion { return }
     d.s.companion = d.s.to_companion
     d.s.held_x = 0.0
     d.s.held_y = 0.0
+    d.s.lifted = .None
     d.s.pointer = .None
     d.turn += 1
+    d.dressed = 0
     if d.s.companion { d.s.form.open = false }
     d.s.unhang()
+}
+
+/// Lifts her when the pointer takes her along, and ends it once she stands in her new window.
+priv fn Desk.fly(mut d: Desk, fresh: bool) {
+    let held = d.s.companion && d.s.follows && d.s.held()
+    d.flight = match d.flight {
+        .None => if held && d.s.carrying() { .Up { frames: 0 } } else { .None }
+        .Up { frames } => if held { .Up { frames: if fresh { frames + 1 } else { frames } } } else { .Down { frames: 0 } }
+        .Down { frames } => if held { .Up { frames: OVERLAP } } else if !d.s.companion || frames > OVERLAP { .None } else { .Down { frames: if fresh { frames + 1 } else { frames } } }
+    }
+    d.s.aloft = d.flight is .Up { frames } && frames > OVERLAP
+    d.s.landing = d.flight is .Down { .. }
+    if d.flight == .None { d.flying = ui.ImageId.none() }
 }
 
 /// Some programs hand out a picture even when they are asked for text.
@@ -69,8 +143,13 @@ priv fn is_text(text: str) -> bool {
 }
 
 /// Shows the window until it closes. `jobs` go to the chat server, `errands` fetch pictures, `parts` come back.
-pub fn show(settings: femme_core.Settings, f: femme_core.Places.Files, jobs: std.sync.Channel<femme_core.Job>, parts: std.sync.Channel<femme_core.Part>, errands: std.sync.Channel<femme_core.Errand>, music: std.sync.Channel<u32>) needs { Layer, ui.WindowHost, vulkan.Driver, std.sys.Env, std.sys.Fs, std.sys.Clock, std.sys.Net, std.sys.Unix } fails { live2d_load.Problem } {
+pub fn show(settings: femme_core.Settings, f: femme_core.Places.Files, jobs: std.sync.Channel<femme_core.Job>, parts: std.sync.Channel<femme_core.Part>, errands: std.sync.Channel<femme_core.Errand>, music: std.sync.Channel<u32>, given: Option<Server>) needs { Layer, Wire, ui.WindowHost, vulkan.Driver, std.sys.Env, std.sys.Fs, std.sys.Clock, std.sys.Net, std.sys.Unix } fails { live2d_load.Problem } {
     let d = Desk { s: femme_core.State {}, turn: 0 }
+    let x = given ?? Server.none()
+    if given is .Some(_) {
+        d.s.free = true
+        d.s.screen = ui.Size { w: x.w, h: x.h }
+    }
     let scene = femme_core.Scene.open(settings, f, femme_core.given_key(), mut d.s)?
     defer scene.close(mut d.s)
     d.s.companion = settings.companion.start
@@ -78,7 +157,7 @@ pub fn show(settings: femme_core.Settings, f: femme_core.Places.Files, jobs: std
     let r = ui.app.Runner.open<Pane, femme_core.Msg>()
     defer r.close()
     place_panel(d.s.settings.companion)
-    while r.next(mut d, shell, { _w, d, mut v => femme_core.draw(d.s, mut v) }, { mut d, move m, mut c => femme_core.on(mut d.s, move m, mut c) }) {
+    while r.next(mut d, shell, { w, d, mut v => if w == .Sky { femme_core.draw_carried(d.s, d.flying, mut v) } else { femme_core.draw(d.s, mut v) } }, { mut d, move m, mut c => femme_core.on(mut d.s, move m, mut c) }) {
         let info = r.window(d.pane()) ?? continue
         d.s.w = info.w
         d.s.h = info.h
@@ -106,9 +185,50 @@ pub fn show(settings: femme_core.Settings, f: femme_core.Places.Files, jobs: std
             }
             if fresh || d.s.form.open { fit(mut d.s, win) }
         }
+        if (fresh || d.flying.is_none()) && scene.picture.len() > 0 && r.is_open(.Sky) {
+            let _ = r.with_window(.Sky) { mut win => d.flying = win.replace_image(d.flying, scene.picture, scene.w.to_u64(), scene.h.to_u64()) }
+            r.invalidate(.Sky)
+        }
         follow(mut r, mut d, pasted)
-        d.s.screen = screen_of(r.window_handle(d.pane()))
+        let window = r.window_handle(d.pane())
+        d.look(window)
+        if given is .Some(_) {
+            d.drag(x, info.scale)
+            if d.s.companion && x.dress(window) {
+                let size = d.s.panel()
+                let (left, top) = d.stand(info.scale)
+                x.place(Spot { left, top, w: std.f32.round(size.w * info.scale).to_u32(), h: std.f32.round(size.h * info.scale).to_u32() })
+                // it appears in the next turn
+                if d.dressed == 2 { x.keep_over() }
+                d.dressed = std.num.min(d.dressed + 1, 3)
+                if !x.blends && fresh { cut_out(mut r, d, x, scene, info.scale) }
+            }
+        }
+        d.s.follows = d.s.companion && Layer.active(window) != 0 && !r.has_open_error(.Sky)
         d.rearrange()
-        place_panel(d.s.settings.companion)
+        d.fly(fresh && (d.flight == .None || r.is_open(.Sky)))
+        if d.flight is .Up { .. } && !r.is_open(.Sky) { place_sky() } else { place_panel(d.s.settings.companion) }
     }
+}
+
+test "she is on her layer from the first step until she stands in her new window" {
+    let d = Desk { s: femme_core.State { companion: true, follows: true }, turn: 0 }
+    d.fly(true)
+    assert d.flight == .None
+    d.s.held_x = 20.0
+    for _ in 0..OVERLAP + 1 {
+        d.fly(true)
+        assert d.flight is .Up { .. } && !d.s.aloft
+    }
+    d.fly(true)
+    assert d.s.aloft
+    d.s.held_x = 0.0
+    d.fly(true)
+    assert d.flight is .Down { .. } && !d.s.aloft && d.s.landing
+    for _ in 0..OVERLAP + 2 { d.fly(true) }
+    assert d.flight == .None && !d.s.landing
+    d.s.follows = false
+    d.s.held_x = 20.0
+    d.fly(true)
+    assert d.flight == .None
 }

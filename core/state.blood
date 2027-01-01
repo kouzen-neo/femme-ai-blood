@@ -37,6 +37,8 @@ pub enum Msg {
     Companion
     View
     /// Femme is dragged; the pointer went this far since the press.
+    /// The pointer pressed her there in the window.
+    Grab { x: f32, y: f32 }
     Held { dx: f32, dy: f32 }
     LetGo
     Zoom { times: f32, x: f32, y: f32 }
@@ -141,6 +143,18 @@ pub struct State {
     /// How far the running drag has gone.
     held_x: f32 = 0.0
     held_y: f32 = 0.0
+    /// How far the pointer really went, where her window goes along and `held_x` starts over each time.
+    lifted: Option<(f32, f32)> = .None
+    /// Where in her window the pointer took her.
+    grab: Option<(f32, f32)> = .None
+    /// Her window can be placed on the screen while it is open.
+    free: bool = false
+    /// She follows the pointer over the desktop, in a layer of her own.
+    follows: bool = false
+    /// That layer shows her now, so the window she was taken from doesn't.
+    aloft: bool = false
+    /// She has been put down, and the layer is still there.
+    landing: bool = false
     /// The pointer in the window, in points.
     pointer: Option<(f32, f32)> = .None
     /// The draft changed since the last frame.
@@ -195,7 +209,7 @@ pub fn State.rest_places(s: State) -> Places {
 }
 
 /// Everything in the window is under here; `draw` names it.
-priv fn all() -> ui.Id { ui.Id.root().child("window").child("root") }
+fn all() -> ui.Id { ui.Id.root().child("window").child("root") }
 
 /// The message field, where typing goes again after anything else was clicked.
 pub fn entry() -> ui.Id { all().child("chat").child("entry").child("text") }
@@ -290,6 +304,7 @@ pub fn on(mut s: State, move msg: Msg, mut cmds: ui.Cmds<Msg>) {
             s.camera = Camera { full_body: !s.camera.full_body }
             refocus(s, mut cmds)
         }
+        .Grab { x, y } => s.grab = .Some((x, y))
         .Held { dx, dy } => if s.companion {
             s.held_x = dx
             s.held_y = dy
@@ -299,14 +314,14 @@ pub fn on(mut s: State, move msg: Msg, mut cmds: ui.Cmds<Msg>) {
             s.held_y = dy
         }
         .LetGo => {
-            if s.companion && (s.held_x != 0.0 || s.held_y != 0.0) { s.carried = .Some((s.held_x, s.held_y)) }
-            s.held_x = 0.0
-            s.held_y = 0.0
+            s.let_go()
             refocus(s, mut cmds)
         }
         .Zoom { times, x, y } => s.gestures.push(.Zoom { times, x, y })
         .Touch { x, y } => {
-            s.gestures.push(.Touch { x, y })
+            // a window that goes along makes every drag look like a click
+            if s.carrying() { s.let_go() } else { s.gestures.push(.Touch { x, y }) }
+            s.lifted = .None
             s.held_x = 0.0
             s.held_y = 0.0
             refocus(s, mut cmds)
@@ -360,8 +375,8 @@ pub fn on(mut s: State, move msg: Msg, mut cmds: ui.Cmds<Msg>) {
     }
 }
 
-/// Time between frames; half the rate while another window has the focus.
-pub fn State.frame_ns(s: State) -> u64 { 1_000_000_000 / (if s.focused { s.settings.fps } else { std.num.max(s.settings.fps / 2, 10) }).to_u64() }
+/// Time between frames; half the rate while another window has the focus and nobody carries her.
+pub fn State.frame_ns(s: State) -> u64 { 1_000_000_000 / (if s.focused || (s.companion && s.held()) { s.settings.fps } else { std.num.max(s.settings.fps / 2, 10) }).to_u64() }
 
 pub enum Field.Kind { Message, Address, Secret, Name }
 

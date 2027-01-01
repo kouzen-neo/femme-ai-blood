@@ -1,0 +1,51 @@
+# Changelog
+
+All notable changes to Femme, newest first.
+
+## 0.1.0 (2027-01-01)
+
+First release, for Linux. The app for Android is in the repository and is built with the model inside, so it isn't
+part of the download.
+
+### Chat
+- Chat with Femme, a Live2D character who moves her lips and changes her face with the conversation. She answers in
+  the language you write in.
+- Providers: Google Gemini, Anthropic and any server with the OpenAI chat API. Settings lists the models and tests the
+  connection. Without one, an agent can speak for her.
+- Send a picture with + or Ctrl+V. Stop an answer, try it again or copy it.
+- Older messages can be kept as a summary, so long conversations stay within what the model reads.
+
+### Femme
+- **A mood that lasts.** She stays angry for a while, gets over it sooner when you make up, gets drunk and sobers up
+  again, and grows closer to you.
+- **She remembers** what you tell her about yourself, up to 40 things.
+- She looks at the pointer and at what you type, reacts to being touched, and speaks first when you come back or
+  have been silent for a while.
+- Drag to move her and turn the wheel to zoom. A bar stands behind her and follows the time of day.
+- Her character, what she calls you, her language and the length of her answers are in Settings.
+
+### Companion
+- **Femme on the desktop**, over the other windows. She follows the pointer while you drag her, also on X11. Point at
+  her to write, turn the wheel to change her size, double-click to go back to the window.
+- Works on Wayland with layer-shell (Niri, Sway, Hyprland, KDE), on X11 with or without a compositor, and on GNOME,
+  where she uses Xwayland by herself.
+
+### Music
+- A quiet loop plays in the bar. Put a `music.wav` in the folder of the model to hear that instead, in stereo and
+  without a gap when it starts over. The volume is in Settings > Sound.
+
+### Agents
+- Command line (`femme say`, `expr`, `motion`, `view`, `wait`, `history`, `state`) and MCP (`femme mcp`), so that an
+  agent can talk and act as her.
+
+### First start
+- The first time she asks for the folder of the model. It is not part of the download.
+- `menu` adds her to the application menu, `menu remove` takes her out.
+
+### Downloads
+- Linux AppImage and `.tar.gz` for x86_64, with glibc 2.34 or newer (Ubuntu 22.04, Debian 12, Fedora, Arch, openSUSE
+  Tumbleweed, Rocky Linux 9 or newer) and a graphics card with a Vulkan driver.
+
+### Known limits
+- Without a graphics card, the software renderer of Mesa 23.2 and older leaves the companion invisible on X11. The
+  window with the chat works.

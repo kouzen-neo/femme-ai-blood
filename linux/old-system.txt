@@ -1,0 +1,11 @@
+libc6-dev
+libgcc-12-dev
+libwayland-dev
+libfreetype-dev
+libharfbuzz-dev
+libfontconfig-dev
+libxkbcommon-dev
+libxcb1-dev
+libxcb-randr0-dev
+libxcb-shape0-dev
+libvulkan-dev
