@@ -44,12 +44,12 @@ for text in $(grep -oh 'common-licenses/[A-Za-z0-9.-]*[A-Za-z0-9]' "$dir/license
     cp -L "$OLD_ROOT/usr/share/common-licenses/$text" "$dir/licenses/common/"
 done
 install -m 755 linux/femme "$dir/femme"
-cp linux/femme.desktop linux/femme.svg "$dir/"
+cp linux/femme.desktop linux/femme.png "$dir/"
 cp linux/README.txt "$dir/"
 
 tar -C "$here" --owner=0 --group=0 --sort=name -czf "$out/Femme-$version-linux-x86_64.tar.gz" femme-x86_64
 ln -s femme "$dir/AppRun"
-ln -s femme.svg "$dir/.DirIcon"
+ln -s femme.png "$dir/.DirIcon"
 mksquashfs "$dir" "$here/image" -root-owned -noappend -comp zstd -quiet -no-progress
 cat "$RUNTIME" "$here/image" > "$out/Femme-$version-x86_64.AppImage"
 chmod +x "$out/Femme-$version-x86_64.AppImage"

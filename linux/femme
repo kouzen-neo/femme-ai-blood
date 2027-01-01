@@ -6,7 +6,9 @@ here=$(dirname "$(readlink -f "$0")")
 if [ "$1" = menu ]; then
     data=${XDG_DATA_HOME:-$HOME/.local/share}
     entry=$data/applications/femme.desktop
-    icon=$data/icons/hicolor/scalable/apps/femme.svg
+    icon=$data/icons/hicolor/512x512/apps/femme.png
+    # the icon of 0.2.0 and older
+    rm -f "$data/icons/hicolor/scalable/apps/femme.svg"
     if [ "$2" = remove ]; then
         rm -f "$entry" "$icon"
         echo "Femme is no longer in the application menu."
@@ -14,7 +16,7 @@ if [ "$1" = menu ]; then
     fi
     program=${APPIMAGE:-$here/femme}
     mkdir -p "$(dirname "$entry")" "$(dirname "$icon")" || exit 1
-    cp "$here/femme.svg" "$icon" || exit 1
+    cp "$here/femme.png" "$icon" || exit 1
     # the value is quoted twice: once for the command, once for the file
     quoted=$(printf '%s' "$program" | sed -e 's/[\\"`$]/\\\\&/g' -e 's/%/%%/g')
     sed "s|^Exec=.*|Exec=\"$(printf '%s' "$quoted" | sed 's/[\\&|]/\\&/g')\"|" "$here/femme.desktop" > "$entry" || exit 1

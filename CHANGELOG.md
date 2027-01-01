@@ -2,6 +2,10 @@
 
 All notable changes to Femme, newest first.
 
+## 0.2.1 (not released yet)
+
+- A new icon, taken from her model.
+
 ## 0.2.0 (2027-01-01)
 
 ### Updates

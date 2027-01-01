@@ -2,7 +2,7 @@
 namespace femme_core
 
 /// The newest heading of `CHANGELOG.md`.
-pub const VERSION: str = "0.2.0"
+pub const VERSION: str = "0.2.1"
 pub const RELEASES: str = "https://api.github.com/repos/kouzen-neo/femme-ai-blood/releases/latest"
 
 /// A newer Femme, in the package this one came in.

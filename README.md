@@ -1,5 +1,5 @@
 <div align="center">
-  <img src="linux/femme.svg" width="112" alt="Femme's icon" />
+  <img src="linux/femme.png" width="112" alt="Femme's icon" />
   <h1>Femme</h1>
   <p>A Live2D character who lives on your desktop and chats with you.</p>
   <p>
@@ -72,4 +72,4 @@ Your messages go only to the provider or agent you chose. The conversation, her 
 
 ## License
 
-The code is under the [Apache License 2.0](LICENSE). The model and the music are not part of it. The model is a Live2D model of Femme Soule from Drunken Goddess Reflux, commissioned by kouzen-neo, and the character and the music ("Welcome Shot") belong to the makers of the game. This is a fan project and not connected with them or with Live2D Inc.
+The code is under the [Apache License 2.0](LICENSE). The model, the music and the icon, which shows the model, are not part of it. The model is a Live2D model of Femme Soule from Drunken Goddess Reflux, commissioned by kouzen-neo, and the character and the music ("Welcome Shot") belong to the makers of the game. This is a fan project and not connected with them or with Live2D Inc.
