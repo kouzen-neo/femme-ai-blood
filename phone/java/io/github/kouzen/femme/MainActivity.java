@@ -32,10 +32,11 @@ public final class MainActivity extends Activity {
     private static native int errand(long line); // waits for the next one
 
     private static final int OUT_OF_SIGHT = 1, IN_SIGHT = 2, CHOSEN = 3;
-    private static final int PICK = 1, COPY = 2, SIDE = 1600;
+    private static final int PICK = 1, COPY = 2, UPDATE = 3, STOP_UPDATE = 4, SIDE = 1600;
     private static boolean loaded;
     private BloodView view; // none until there is a model
     private FirstStart first;
+    private Updater updater;
 
     @Override protected void onCreate(Bundle state) {
         super.onCreate(state);
@@ -70,6 +71,7 @@ public final class MainActivity extends Activity {
         }
         view = new BloodView(this);
         view.setDarkStatusBarIcons(false);
+        updater = new Updater(this, how -> view.postEvent(how, null));
         setContentView(view);
     }
 
@@ -90,13 +92,21 @@ public final class MainActivity extends Activity {
 
     @Override protected void onDestroy() {
         if (first != null) first.stop();
+        if (updater != null) updater.stop();
         super.onDestroy();
     }
 
     private void run(long line) {
         for (int what; (what = errand(line)) != 0; ) {
             int errand = what;
-            runOnUiThread(() -> { if (errand == PICK) pick(); else if (errand == COPY) copyText(); });
+            runOnUiThread(() -> {
+                switch (errand) {
+                    case PICK: pick(); break;
+                    case COPY: copyText(); break;
+                    case UPDATE: updater.start(); break;
+                    case STOP_UPDATE: updater.stop(); break;
+                }
+            });
         }
     }
 

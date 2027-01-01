@@ -5,7 +5,7 @@
 - **AI**: Gemini, Anthropic or OpenAI compatible. Gemini and Anthropic need an **API key** and a **Model**. Any other server with the OpenAI chat API also needs its **Address**, such as `https://api.example.com/v1`. Each provider keeps its own. **Get models** lists what the server has and **Test** asks it for a word. The key can also come from `FEMME_API_KEY`, which is never saved. Here is also how many messages she reads each time, and whether older ones are kept as a summary; that takes one more request for about every 20 messages.
 - **Agents**: adds Femme to Claude Code, OpenCode, Codex or Antigravity, so that they can speak as her. See [Agents](agents.md).
 - **Femme**: what she calls you, more about her in your words, her character, language, length of answers, and after how much silence she speaks first.
-- **Display**: text size, background, time of day in the bar, frames per second, picture quality, and whether she opens as a window or as a companion.
+- **Display**: text size, background, time of day in the bar, frames per second, picture quality, and whether she opens as a window or as a companion. Here is also whether she looks for updates at each start, and **Check now**.
 - **Sound**: the music and how loud it is.
 - **Memory**: her mood, the conversation and what she remembers about you. Clearing the conversation keeps what she remembers.
 
@@ -35,7 +35,17 @@ Without a graphics card, the software renderer of Mesa 23.2 and older leaves her
 
 ## Music
 
-The music needs `pacat`, `pw-cat` or `aplay`. Put a `music.wav` (16-bit, one or two channels) in the folder of the model to hear it in place of her own quiet loop. It is played over and over.
+The music needs `pacat`, `pw-cat` or `aplay`. It comes with the model. Put another `music.wav` (16-bit, one or two channels) in the folder of the model to hear that instead; it is played over and over. Without one she has a quiet loop of her own.
+
+## Updates
+
+At the start Femme asks GitHub whether there is a newer version and shows what is new. **Update** downloads it, checks it against the checksum that GitHub has for it, and puts it in place:
+
+- The AppImage is replaced under the name it has, so menus and agents still find it.
+- In the folder of the `.tar.gz` only the files of the package are replaced.
+- On Android the system asks before it installs, the first time also whether Femme may do that.
+
+It needs `curl` on Linux and a folder that you can write to. **Later** asks again at the next start. A Femme that you built yourself on Linux doesn't look for updates.
 
 ## Files
 

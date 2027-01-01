@@ -29,6 +29,8 @@ pub enum Job {
     Models { server: chat_api.Server }
     /// Whether an answer comes at all.
     Test { server: chat_api.Server }
+    /// Whether there is a newer Femme.
+    News { from: str, package: str }
 }
 
 /// What comes back from the chat server, and from whoever fetches pictures.
@@ -46,6 +48,7 @@ pub enum Part {
     NoPhoto { text: str }
     /// How things stand with the agents, and how the last change went.
     Agents { standing: Vec<Standing>, program: str, said: str }
+    Update { news: Update.News }
 }
 
 /// Does each job until `jobs` closes.
@@ -68,7 +71,7 @@ pub fn work(jobs: std.sync.Channel<Job>, parts: std.sync.Channel<Part>) needs { 
                         waiting.retain { w => !(w is .Talk { turn: that, .. } && that == turn) }
                     }
                     .Ok(next) => {
-                        if next is .Talk { .. } && job is .Story { urgent: false, .. } { wanted = false }
+                        if next is .Talk { .. } && (job is .Story { urgent: false, .. } || job is .News { .. }) { wanted = false }
                         waiting.push(next)
                     }
                     .Err(.Timeout) => {}
@@ -107,6 +110,7 @@ priv fn do_job(job: Job, parts: std.sync.Channel<Part>) needs { http.Client } {
             .Ok(_) => .Tested
             .Err(e) => .Refused { text: e.text.clone() }
         }
+        .News { from, package } => .Update { news: look_for(from, package) }
         .Stop { .. } => return
     })
 }

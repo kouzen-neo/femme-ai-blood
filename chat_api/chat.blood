@@ -170,7 +170,8 @@ priv fn signed(move request: http.ClientRequest, server: Server) -> http.ClientR
     (move request).with_bearer(server.key) catch { _ => fail Problem { text: BAD_KEY } }
 }
 
-priv fn read_all(request: http.ClientRequest) -> (u16, Vec<u8>) needs { http.Client } fails { Problem } {
+/// The whole answer to a request.
+pub fn read_all(request: http.ClientRequest) -> (u16, Vec<u8>) needs { http.Client } fails { Problem } {
     let opened = http.Client.open(request) catch { e => fail Problem { text: e.describe() } }
     let (status, _headers, body) = http.OpenedResponse.into_parts(move opened)
     defer http.Client.close_body_quiet(move body)
@@ -179,7 +180,7 @@ priv fn read_all(request: http.ClientRequest) -> (u16, Vec<u8>) needs { http.Cli
         let chunk = http.Client.read_body(mut body, 65536) catch { e => fail Problem { text: e.describe() } }
         all.append_cloned(chunk.data)
         if chunk.done { return (status, move all) }
-        if all.len() > LISTING_MAX { fail Problem { text: "the list of models is too long" } }
+        if all.len() > LISTING_MAX { fail Problem { text: "the answer is too long" } }
     }
 }
 

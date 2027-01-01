@@ -10,7 +10,7 @@ blood check
 blood test
 ```
 
-`FEMME_MODEL_URL` gives another place to download the model from, for trying the first start. The file must still be the one whose checksum is in `app/model.blood`.
+`FEMME_MODEL_URL` gives another place to download the model from, for trying the first start. The file must still be the one whose checksum is in `app/model.blood`. `FEMME_RELEASES` gives another place to ask for updates, which answers like GitHub's `releases/latest`; only a Femme from a package asks.
 
 ## Linux packages
 

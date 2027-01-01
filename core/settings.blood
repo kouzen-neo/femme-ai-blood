@@ -65,6 +65,8 @@ pub struct Settings {
     /// Of the music, in percent.
     volume: u32 = 100
     companion: Companion = Companion {}
+    /// Asks GitHub at each start whether there is a newer Femme.
+    updates: bool = true
 }
 
 /// The server that writes her lines, or `.None` when that is left to agents. `key` replaces the saved one.

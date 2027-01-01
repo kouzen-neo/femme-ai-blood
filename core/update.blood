@@ -1,0 +1,255 @@
+/// Looks for a newer Femme and shows what is new. Putting it in place is up to the window or the phone.
+namespace femme_core
+
+/// The newest heading of `CHANGELOG.md`.
+pub const VERSION: str = "0.2.0"
+pub const RELEASES: str = "https://api.github.com/repos/kouzen-neo/femme-ai-blood/releases/latest"
+
+/// A newer Femme, in the package this one came in.
+@derive(Eq)
+pub struct Release { version: str = "", url: str = "", sha256: str = "", bytes: u64 = 0, notes: str = "" }
+
+@derive(Copy, Eq)
+pub enum Update.Step { Offered, Fetching, Installing, Ready, Leaving }
+
+/// How far the newer Femme is.
+pub enum Update.News {
+    /// `.None` when this is the newest.
+    Found { release: Option<Release> }
+    /// GitHub did not answer.
+    Silent { text: str }
+    Arriving { bytes: u64 }
+    Installing
+    Ready
+    /// The next one waits for this window to close.
+    Leave
+    Broken { text: str }
+}
+
+pub struct Update {
+    /// How the file for this copy of Femme ends; empty when she was built here and has nothing to replace.
+    package: str = ""
+    from: str = RELEASES
+    release: Option<Release> = .None
+    step: Update.Step = .Offered
+    /// Whether it lies over the window.
+    open: bool = false
+    got: u64 = 0
+    trouble: str = ""
+    /// Answers the button in the settings.
+    said: str = ""
+    asked: bool = false
+    /// This Femme makes room for the new one.
+    gone: bool = false
+    /// The notes, broken to fit `width`. `true` for a heading.
+    lines: Vec<(bool, str)> = []
+    priv width: f32 = 0.0
+}
+
+/// Numbers between the dots, so that 0.10 is newer than 0.9.
+priv fn numbers(version: str) -> Vec<u64> { [std.text.parse_u64(p) ?? 0 for p in (version.strip_prefix("v") ?? version).split(".")] }
+
+fn is_newer(version: str, than: str) -> bool {
+    let (a, b) = (numbers(version), numbers(than))
+    for i in 0..std.num.max(a.len(), b.len()) {
+        let x = if i < a.len() { a[i] } else { 0 }
+        let y = if i < b.len() { b[i] } else { 0 }
+        if x != y { return x > y }
+    }
+    false
+}
+
+@derive(std.Json)
+priv struct Asset { name: str = "", browser_download_url: str = "", digest: Option<str>, size: u64 = 0 }
+
+@derive(std.Json)
+priv struct Latest { tag_name: str = "", body: Option<str>, assets: Vec<Asset> = [] }
+
+/// The newest release, if it is newer than `mine` and has a package that ends in `package`.
+fn newer(latest: [u8], package: str, mine: str) -> Option<Release> fails { live2d_load.Problem } {
+    let l = std.json.decode_bytes<Latest>(latest) catch { _ => fail live2d_load.Problem { text: "GitHub's answer could not be read." } }
+    let version = l.tag_name.strip_prefix("v") ?? l.tag_name
+    if !is_newer(version, mine) { return .None }
+    for a in l.assets {
+        if !a.name.ends_with(package) { continue }
+        let digest = a.digest ?? ""
+        let sha256 = digest.strip_prefix("sha256:") ?? ""
+        // nothing is put in place that can't be checked
+        if sha256.len() != 64 || a.size == 0 { continue }
+        return .Some(Release { version: version.clone(), url: a.browser_download_url.clone(), sha256: sha256.clone(), bytes: a.size, notes: (l.body ?? "").clone() })
+    }
+    .None
+}
+
+fn look_for(from: str, package: str) -> Update.News needs { http.Client } {
+    let found = try {
+        let request = http.ClientRequest.get(from).with_header("User-Agent", "Femme") catch { _ => fail live2d_load.Problem { text: "" } }
+        let (status, all) = chat_api.read_all(request) catch { e => fail live2d_load.Problem { text: "GitHub can't be reached: ${e.text}" } }
+        if status != 200 { fail live2d_load.Problem { text: "GitHub answered with $status." } }
+        newer(all, package, VERSION)?
+    }
+    match found { .Ok(release) => .Found { release: release.clone() }, .Err(e) => .Silent { text: e.text.clone() } }
+}
+
+/// The notes of a release without Markdown's signs, a paragraph each. The table of files is left out.
+fn plain_notes(notes: str) -> Vec<(bool, str)> {
+    let out: Vec<(bool, str)> = []
+    let open = false
+    for raw in notes.replace("\r", "").split("\n") {
+        let line = raw.trim().replace("**", "").replace("`", "")
+        if line.starts_with("#") {
+            let name = line.replace("#", "").trim().clone()
+            if name == "Download" { break }
+            out.push((true, name))
+            open = false
+        } else if line == "" {
+            open = false
+        } else if line.starts_with("- ") || !open {
+            out.push((false, line.clone()))
+            open = true
+        } else if move (try out.pop()) is .Ok((head, text)) {
+            out.push((head, "$text $line"))
+        }
+    }
+    out
+}
+
+pub fn Update.take(mut u: Update, news: Update.News) {
+    match news {
+        .Found { release } => {
+            if u.step != .Offered { return }
+            u.release = release.clone()
+            u.width = 0.0
+            u.trouble = ""
+            u.open = release is .Some(_)
+            u.said = if u.open { "" } else { "Femme $VERSION is the newest." }
+        }
+        .Silent { text } => u.said = if u.asked { text.clone() } else { "" }
+        .Arriving { bytes } => u.got = bytes
+        .Installing => u.step = .Installing
+        .Ready => {
+            u.step = .Ready
+            u.open = true
+        }
+        .Leave => u.gone = true
+        .Broken { text } => {
+            u.step = .Offered
+            u.trouble = text.clone()
+        }
+    }
+    if news is .Found { .. } || news is .Silent { .. } { u.asked = false }
+}
+
+const CARD_MOST: f32 = 440.0
+const NOTE_SIZE: f32 = 14.0
+const NOTE_LINE: f32 = 22.0
+
+priv fn card_width(w: f32) -> f32 { std.f32.min(w - PAD * 2.0, CARD_MOST) }
+
+pub fn Update.wrap_notes(mut u: Update, w: f32, measure: |str, f32| -> f32) {
+    if !u.open || u.width == w { return }
+    u.width = w
+    u.lines = []
+    let .Some(r) = u.release else { return }
+    for (head, text) in plain_notes(r.notes) {
+        let broken = wrap(text, card_width(w) - PAD * 2.0 - 8.0) { t => measure(t, NOTE_SIZE) }
+        for line in broken { u.lines.push((head, line.clone())) }
+    }
+}
+
+fn megabytes(bytes: u64) -> str { "${tenths(bytes)} MB" }
+
+/// Lies over the window until it is answered.
+fn update_card(s: State, mut v: ui.View<Msg>) {
+    let u = s.update
+    let .Some(r) = u.release else { return }
+    let shade = v.style(ui.Style { bg: .Some(ui.Color.from_rgb(0x000000, 0.55)), hover_bg: .Some(ui.Color.from_rgb(0x000000, 0.55)), fade_enter: true })
+    // a button, so that nothing behind it can be pressed
+    v.button_box("shade", "", .Fill, .Fill, shade, .Tick)
+    let small = v.style(ui.Style { font: ui.Font.sized(SMALL, ui.FACE_REGULAR), color: .Some(ink(MUTED)) })
+    let title = v.style(ui.Style { font: ui.Font.sized(18.0, ui.FACE_MEDIUM), color: .Some(ink(TEXT)) })
+    let body = v.style(ui.Style { font: ui.Font.sized(NOTE_SIZE, ui.FACE_REGULAR), color: .Some(ink(TEXT)) })
+    let head = v.style(ui.Style { font: ui.Font.sized(NOTE_SIZE, ui.FACE_MEDIUM), color: .Some(ink(MUTED)) })
+    let card = v.style(ui.Style { bg: .Some(ink(BACK)), border: .Some(ink(EDGE)), border_w: 1.0, radius: 12.0, ..arriving() })
+    let go = v.style(main_button())
+    let quiet = v.style(quiet_button())
+    let room = s.h - s.top - s.bottom
+    v.col("middle", ui.Box { w: .Fill, h: .Fill, align: .Center, justify: .Center }) { mut v =>
+        v.col("card", ui.Box { w: .Fixed(card_width(s.w)), h: .Hug, pad: ui.Insets.all(PAD), gap: 12.0, style: card }) { mut v =>
+            v.text("title", if u.step == .Ready || u.step == .Leaving { "Femme ${r.version} is ready" } else { "Femme ${r.version} is here" }, title)
+            v.text("versions", "You have $VERSION. The new one is ${megabytes(r.bytes)}.", small)
+            let high = std.f32.min(u.lines.len().to_f32() * NOTE_LINE, std.f32.max(std.f32.min(room - 240.0, 320.0), NOTE_LINE * 2.0))
+            if u.lines.len() > 0 {
+                v.scroll("notes", ui.Box { w: .Fill, h: .Fixed(high) }) { mut v =>
+                    for n in 0..u.lines.len() {
+                        let (is_head, text) = u.lines[n]
+                        v.col_ix(n, ui.Box { h: .Fixed(NOTE_LINE) }) { mut v => v.text("line", text, if is_head { head } else { body }) }
+                    }
+                }
+            }
+            let how = match u.step {
+                .Offered => u.trouble.clone()
+                .Fetching => "Downloading: ${tenths(u.got)} of ${megabytes(r.bytes)}"
+                .Installing => "Installing…"
+                .Ready => "It starts the next time you open Femme, or now."
+                .Leaving => "Restarting…"
+            }
+            if how != "" { v.text("how", how, small) }
+            v.row("answers", ui.Box { w: .Fill, h: .Hug, gap: 10.0, align: .Center }) { mut v =>
+                match u.step {
+                    .Offered => {
+                        v.button_styled("update", "Update", go, .Update)
+                        v.button_styled("later", "Later", quiet, .Later)
+                    }
+                    .Fetching => v.button_styled("cancel", "Cancel", quiet, .StopUpdate)
+                    .Ready => {
+                        v.button_styled("restart", "Restart", go, .Restart)
+                        v.button_styled("later", "Later", quiet, .Later)
+                    }
+                    _ => {}
+                }
+            }
+        }
+    }
+}
+
+test "a newer release is found by its package and has a checksum" {
+    let text = "{\"tag_name\":\"v0.10.0\",\"body\":\"hi\",\"assets\":[{\"name\":\"a.apk\",\"size\":5,\"digest\":null,\"browser_download_url\":\"u\"},{\"name\":\"b.AppImage\",\"size\":7,\"digest\":\"sha256:${"ab".repeat(32)}\",\"browser_download_url\":\"w\"}]}"
+    let bytes = std.bytes.of_str(text)
+    let found = newer(bytes, ".AppImage", "0.9.3")? ?? Release {}
+    assert found.version == "0.10.0" && found.url == "w" && found.bytes == 7
+    assert newer(bytes, ".apk", "0.9.3")? is .None
+    assert newer(bytes, ".AppImage", "0.10.0")? is .None
+    assert newer(bytes, ".AppImage", "1.0")? is .None
+}
+
+test "the notes lose their signs and the table of files" {
+    let notes = plain_notes("\r\n### Chat\r\n- **Bold** and `code`\r\n  goes on\r\n- two\r\n\r\n### Download\r\n\r\n| a |")
+    assert notes == [(true, "Chat"), (false, "- Bold and code goes on"), (false, "- two")]
+}
+
+test "an update opens by itself and a break offers it again" {
+    let u = Update {}
+    u.take(.Silent { text: "no" })
+    assert !u.open && u.said == ""
+    u.take(.Found { release: .Some(Release { version: "9" }) })
+    assert u.open
+    u.step = .Fetching
+    u.take(.Broken { text: "broke off" })
+    assert u.open && u.step == .Offered && u.trouble == "broke off"
+    u.asked = true
+    u.take(.Found { release: .None })
+    assert !u.open && u.said != ""
+}
+
+test "the version is the newest one of the changelog" {
+    provide { std.sys.Host } {
+        let log = std.sys.Fs.read_text("CHANGELOG.md") ?? ""
+        for line in log.split("\n") {
+            if line.starts_with("## ") {
+                assert line.starts_with("## $VERSION ")
+                break
+            }
+        }
+    }
+}

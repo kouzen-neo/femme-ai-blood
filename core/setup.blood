@@ -26,7 +26,7 @@ pub fn setup(path: str, trouble: str, way: Option<(u64, u64)>, mut v: ui.View<As
 }
 
 /// Millions of bytes with one digit behind the point.
-priv fn tenths(bytes: u64) -> str { "${bytes / 1_000_000}.${bytes / 100_000 % 10}" }
+fn tenths(bytes: u64) -> str { "${bytes / 1_000_000}.${bytes / 100_000 % 10}" }
 
 test "bytes are told in megabytes" {
     assert tenths(0) == "0.0" && tenths(7_748_668) == "7.7" && tenths(12_050_000) == "12.0"

@@ -152,6 +152,9 @@ pub fn show(settings: femme_core.Settings, f: femme_core.Places.Files, jobs: std
     }
     let scene = femme_core.Scene.open(settings, f, femme_core.given_key(), mut d.s)?
     defer scene.close(mut d.s)
+    d.s.update.package = this_copy().package()
+    d.s.update.from = std.sys.Env.var_non_empty("FEMME_RELEASES") ?? femme_core.RELEASES
+    if settings.updates { d.s.wishes.push(.News) }
     d.s.companion = settings.companion.start
     d.s.to_companion = settings.companion.start
     let r = ui.app.Runner.open<Pane, femme_core.Msg>()
@@ -163,6 +166,7 @@ pub fn show(settings: femme_core.Settings, f: femme_core.Places.Files, jobs: std
         d.s.h = info.h
         d.s.focused = info.focused
         let fresh = scene.step(mut d.s, jobs, parts, music, std.sys.Clock.now(), info.scale)?
+        if d.s.update.gone { break }
         let wanted = d.s.errands.clone()
         d.s.errands.clear()
         let pasted = ""
@@ -181,7 +185,7 @@ pub fn show(settings: femme_core.Settings, f: femme_core.Places.Files, jobs: std
                         _ => { let _ = errands.try_send(.Paste) }
                     }
                     .Picture => { let _ = errands.try_send(.Picture) }
-                    .Agent { agent, what } => { let _ = errands.try_send(.Agent { agent, what }) }
+                    .Agent { .. } | .Update { .. } | .StopUpdate | .Restart => { let _ = errands.try_send(errand.clone()) }
                 }
             }
             if fresh || d.s.form.open { fit(mut d.s, win) }

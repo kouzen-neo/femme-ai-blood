@@ -6,8 +6,16 @@ const OUT_OF_SIGHT: i32 = 1
 const IN_SIGHT: i32 = 2
 /// A picture was chosen and waits in `PICKED`.
 const CHOSEN: i32 = 3
+/// How the update goes on: it has arrived, broke off, could not be installed or was turned down.
+const ARRIVED: i32 = 4
+const BROKE_OFF: i32 = 5
+const NOT_INSTALLED: i32 = 6
+const NOT_WANTED: i32 = 7
 const PICKED: str = "picked.jpg"
 const COPIED: str = "copied.txt"
+/// What to download for an update, and the download.
+const NEWER: str = "update.txt"
+const NEWER_APP: str = "update.apk"
 /// Pixels of one picture at most; the view keeps 16 MB of images.
 const PIXELS: f32 = 1_900_000.0
 
@@ -25,6 +33,7 @@ pub struct Phone {
 
 pub fn Phone.new(move line: Line) -> Phone needs { vulkan.Driver, std.sys.Env, std.sys.Fs, std.sys.Clock, std.sys.Net, std.sys.Unix } {
     let state = femme_core.State { touch_screen: true }
+    state.update.package = "-arm64-v8a.apk"
     let scenes: Vec<femme_core.Scene> = []
     let f = femme_core.files()
     // no other app may reach in here
@@ -32,6 +41,7 @@ pub fn Phone.new(move line: Line) -> Phone needs { vulkan.Driver, std.sys.Env, s
     let opened = try {
         let settings = femme_core.read_settings(f)?
         settings.femme = std.sys.Env.var_non_empty("FEMME_MODEL") ?? ""
+        if settings.updates { state.wishes.push(.News) }
         femme_core.Scene.open(settings, f, .None, mut state)?
     }
     match move opened {
@@ -70,7 +80,15 @@ pub fn Phone.event(mut p: Phone, handle: u64, ev: ui.engine.HostEvent, data: [u8
             p.surface.inner.window.invalidate()
         }
         ui.android.EV_PINCH => p.pinch(ev, data)
-        ui.android.EV_EXTERNAL => if ev.a == CHOSEN { p.take_picture() } else { p.sleep(ev.a == OUT_OF_SIGHT) }
+        ui.android.EV_EXTERNAL => match ev.a {
+            CHOSEN => p.take_picture()
+            OUT_OF_SIGHT | IN_SIGHT => p.sleep(ev.a == OUT_OF_SIGHT)
+            ARRIVED => p.state.update.take(.Installing)
+            BROKE_OFF => p.state.update.take(.Broken { text: "The download broke off. Update goes on from there." })
+            NOT_INSTALLED => p.state.update.take(.Broken { text: "Android could not install it. This Femme is unchanged." })
+            NOT_WANTED => p.state.update.take(.Broken { text: "" })
+            _ => {}
+        }
         ui.android.EV_EDIT => match p.editor.receive_checked(p.editing, ev, data) {
             .Applied => {
                 p.state.write_field(p.editing, p.editor.value)
@@ -110,7 +128,7 @@ priv fn Phone.tell(mut p: Phone, move msg: femme_core.Msg) {
 
 priv fn Phone.on_stage(p: Phone, x: f32, y: f32) -> bool {
     let at = p.state.places()
-    (!p.state.form.open || at.beside) && x < at.stage_w && y >= at.top && y < at.top + at.stage_h
+    !p.state.update.open && (!p.state.form.open || at.beside) && x < at.stage_w && y >= at.top && y < at.top + at.stage_h
 }
 
 /// Two fingers zoom and move her.
@@ -146,7 +164,15 @@ priv fn Phone.run_errands(mut p: Phone) needs { std.sys.Env, std.sys.Fs } {
                 if (try std.sys.Fs.write(own_file(COPIED), std.bytes.of_str(text))) is .Err(_) { continue }
                 COPY
             }
-            .Paste | .Agent { .. } => continue
+            .Update { release } => {
+                let what = "${release.url}\n${release.sha256}\n${release.bytes}"
+                // a part of another release can't be finished
+                if (std.sys.Fs.read_text(own_file(NEWER)) ?? "") != what { std.sys.Fs.remove(own_file(NEWER_APP)) ?? () }
+                if (try std.sys.Fs.write(own_file(NEWER), std.bytes.of_str(what))) is .Err(_) { continue }
+                UPDATE
+            }
+            .StopUpdate => STOP_UPDATE
+            .Paste | .Agent { .. } | .Restart => continue
         }
         std.sync.Shared.with(p.line.wires) { w => { let _ = w.errands.try_send(what) } }
     }
@@ -214,6 +240,10 @@ priv fn Phone.tick(mut p: Phone, handle: u64) -> bool needs { vulkan.Driver, ui.
     }
     hang_up(move line)
     p.run_errands()
+    if p.state.update.step == .Fetching {
+        p.state.update.got = match (try std.sys.Fs.lstat(own_file(NEWER_APP))) { .Ok(s) => s.len, .Err(_) => 0 }
+        p.surface.inner.window.invalidate()
+    }
     for id in p.state.dropped { let _ = ui.WindowHost.release_image(handle, id.raw.to_u64()) }
     p.state.dropped.clear()
     if p.state.unhung() is .Some(t) { p.state.hung(ui.ImageId { raw: ui.WindowHost.image(handle, 0, t.rgba, t.w.to_u64(), t.h.to_u64()).to_u32() }) }

@@ -2,11 +2,17 @@
 
 All notable changes to Femme, newest first.
 
-## 0.1.1 (2027-01-01)
+## 0.2.0 (2027-01-01)
+
+### Updates
+- **Femme tells you when there is a newer version**, shows what is new and installs it with one click: she replaces her
+  AppImage or folder and starts again, and on Android the system asks before it installs. Every download is checked
+  before it is used.
+- Settings > Display turns the look at the start off and has a button to look right away.
 
 ### First start
-- **Femme downloads her model herself**: 8 MB, once. The download can be stopped and goes on where it was. A folder that
-  has the model can still be chosen.
+- **Femme downloads her model and the music of her bar herself**: 24 MB, once. The download can be stopped and goes on
+  where it was. A folder that has the model can still be chosen.
 
 ### Agents
 - **Settings > Agents** adds Femme to Claude Code, OpenCode, Codex and Antigravity with one click and takes her out

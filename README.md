@@ -32,11 +32,13 @@ On Android it needs version 9 or newer and a 64-bit ARM processor. Agents and th
 
 ## Start
 
-1. Open Femme and press **Download**. She fetches her model, 8 MB, once.
+1. Open Femme and press **Download**. She fetches her model and the music of her bar, 24 MB, once.
 2. Open **Settings > AI**, choose a provider, enter the key and the model, and press **Test**.
 3. Write to her.
 
 No key? On Linux, open **Settings > Agents** instead and add her to Claude Code, OpenCode, Codex or Antigravity, which then speaks as her.
+
+When there is a newer version, Femme says so at the start and installs it with one click.
 
 To have her in the application menu, run `./Femme-<version>-x86_64.AppImage menu`.
 
@@ -57,7 +59,7 @@ To have her in the application menu, run `./Femme-<version>-x86_64.AppImage menu
 
 ## Privacy
 
-Your messages go only to the provider or agent you chose. The conversation, her memory and your key stay on your computer, in files that only you can read.
+Your messages go only to the provider or agent you chose. The conversation, her memory and your key stay on your computer, in files that only you can read. At each start Femme asks GitHub for the newest version, which **Settings > Display** turns off.
 
 ## More
 
@@ -70,4 +72,4 @@ Your messages go only to the provider or agent you chose. The conversation, her 
 
 ## License
 
-The code is under the [Apache License 2.0](LICENSE). The model is not part of it: it is a Live2D model of Femme Soule from Drunken Goddess Reflux, commissioned by kouzen-neo, and the character belongs to the makers of the game. This is a fan project and not connected with them or with Live2D Inc.
+The code is under the [Apache License 2.0](LICENSE). The model and the music are not part of it. The model is a Live2D model of Femme Soule from Drunken Goddess Reflux, commissioned by kouzen-neo, and the character and the music ("Welcome Shot") belong to the makers of the game. This is a fan project and not connected with them or with Live2D Inc.

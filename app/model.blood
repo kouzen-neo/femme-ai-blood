@@ -1,9 +1,9 @@
 /// Downloads the model when there is none on this computer.
 namespace femme
 
-const MODEL: str = "https://github.com/Notko-dump/femme-dump/releases/download/model-v1/femme-model.tar.gz"
-const SHA256: str = "e64e2524446113944844cfaf1c4df40d7f960170984c5412a27069f9599f287f"
-const BYTES: u64 = 7748668
+const MODEL: str = "https://github.com/Notko-dump/femme-dump/releases/download/model-v2/femme-model.tar.gz"
+const SHA256: str = "792671a4e9f1e2405d8556012fab0c3a076cb73c86f2cd471d98e3958709f162"
+const BYTES: u64 = 24231523
 /// What has arrived; it stays after a break, and the next try goes on from there.
 const PART: str = "part.tar.gz"
 /// Opens `$1` in this folder only when it is the file it should be.

@@ -46,7 +46,7 @@ priv fn order_of(call: mcp.Tool.Call) -> femme_core.Order fails { std.json.Bad, 
 
 pub fn serve_mcp(door_path: str) -> u8 needs { std.sys.Stdio, std.sys.Net, std.sys.Unix } {
     try {
-        let session = mcp.Session.new(mcp.Session.Config.new("femme", "0.1.0"), mcp.Catalog.new(tools: tools()?)?)?
+        let session = mcp.Session.new(mcp.Session.Config.new("femme", femme_core.VERSION.clone()), mcp.Catalog.new(tools: tools()?)?)?
         let runner = mcp.stdio.Runner.new()
         while runner.next(mut session)? is .Some(event) {
             match move event {

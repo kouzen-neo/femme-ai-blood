@@ -52,6 +52,7 @@ pub fn fit_text(mut s: State, width: |str, f32| -> f32) {
     }
     let notes = s.heart.notes.clone()
     if s.form.open { s.form.wrap_notes(notes, p, width) }
+    s.update.wrap_notes(s.w, width)
 }
 
 /// Keeps the end of the conversation in view, unless the person scrolled up. `true` when it moved.
@@ -237,6 +238,7 @@ priv fn Scene.set_up(mut c: Scene, mut s: State, jobs: std.sync.Channel<Job>, no
                 let server = chat_api.Server { kind: form.api.kind(), url: form.api.url.clone(), model: form.api.model.trim().clone(), key: move key }
                 let _ = jobs.try_send(if wish is .Models { .Models { server } } else { .Test { server } })
             }
+            .News => if s.update.package != "" { let _ = jobs.try_send(.News { from: s.update.from.clone(), package: s.update.package.clone() }) }
             .Keep => keep(mut s, c.files)
             .Clear => {
                 c.talk.clear(mut s, jobs)
@@ -285,6 +287,7 @@ pub fn Scene.step(mut c: Scene, mut s: State, jobs: std.sync.Channel<Job>, parts
     while parts.try_recv() is .Ok(part) {
         if part is .Photo { photo } { s.attach(photo.clone()) }
         if part is .NoPhoto { text } { s.attach_trouble = text.clone() }
+        if part is .Update { news } { s.update.take(news) }
         if s.form.open { s.form.take(part) }
         c.talk.take(mut s, part, now)
     }

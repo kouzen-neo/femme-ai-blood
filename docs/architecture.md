@@ -4,7 +4,7 @@
 | --- | --- |
 | `core` | Femme herself: scene, conversation, mood, settings and what is on the screen. Shared by desktop and phone. |
 | `app` | the desktop window, the companion, the command line and MCP |
-| `phone` | the Android app: a little Java for the activity and the first start, the rest Blood |
+| `phone` | the Android app: a little Java for the activity, the first start and updates, the rest Blood |
 | `chat_api` | streaming chat with the three kinds of providers |
 | `door` | commands over a local socket |
 | `linux` | the Linux packages |
@@ -19,7 +19,7 @@
 2. live2d-blood draws her into a picture.
 3. `core/view.blood` lays out the picture, the conversation and the buttons. What the person does comes back as a `Msg` to `core/state.blood`.
 
-Other threads do what may take long: the chat (`core/talk.blood`), the music (`app/player.blood`, `phone/sound.blood`) and pictures and the setup of agents (`app/fetch.blood`). They are joined by channels.
+Other threads do what may take long: the chat (`core/talk.blood`), the music (`app/player.blood`, `phone/sound.blood`) and pictures, updates and the setup of agents (`app/fetch.blood`). They are joined by channels.
 
 ## Where to look
 
@@ -32,3 +32,4 @@ Other threads do what may take long: the chat (`core/talk.blood`), the music (`a
 | setting up other agents | `core/agents.blood`, `app/agents.blood` |
 | the companion on Wayland and X11 | `app/panel.blood`, `app/desktop.blood`, `core/companion.blood` |
 | the first start and the download of the model | `app/setup.blood`, `app/model.blood`; on the phone `FirstStart.java`, `Model.java` |
+| updates | `core/update.blood`, `app/update.blood`; on the phone `Updater.java` |

@@ -2,7 +2,7 @@
 namespace femme_core
 
 @derive(Copy, Eq)
-pub enum Choice { Context, Summary, Language, Manner, Length, First, Hour, TextSize, Fps, Texture, Volume, Bar, Start }
+pub enum Choice { Context, Summary, Language, Manner, Length, First, Hour, TextSize, Fps, Texture, Volume, Bar, Start, Updates }
 
 const CONTEXTS: [u64; 3] = [20, 40, 80]
 const LANGUAGES: [str; 3] = ["", "English", "Indonesian"]
@@ -19,7 +19,7 @@ const VOLUMES: [u32; 4] = [25, 50, 75, 100]
 pub fn Choice.labels(c: Choice) -> Vec<str> {
     match c {
         .Context => ["20", "40", "80"]
-        .Summary | .Bar => ["On", "Off"]
+        .Summary | .Bar | .Updates => ["On", "Off"]
         .Language => ["Yours", "English", "Indonesian"]
         .Manner => ["As in the game", "Soft", "Wild", "Calm"]
         .Length => ["Short", "Medium", "Long"]
@@ -49,6 +49,7 @@ pub fn Settings.at(s: Settings, c: Choice) -> Option<u64> {
         .Context => place<u64>(CONTEXTS, s.context)
         .Summary => .Some(if s.summary { 0 } else { 1 })
         .Bar => .Some(if s.bar { 0 } else { 1 })
+        .Updates => .Some(if s.updates { 0 } else { 1 })
         .Language => named(LANGUAGES, s.character.language)
         .Manner => named(MANNERS, s.character.manner)
         .Length => named(LENGTHS, s.character.length)
@@ -68,6 +69,7 @@ pub fn Settings.pick(mut s: Settings, c: Choice, at: u64) {
         .Context => s.context = CONTEXTS[at]
         .Summary => s.summary = at == 0
         .Bar => s.bar = at == 0
+        .Updates => s.updates = at == 0
         .Language => s.character.language = LANGUAGES[at].clone()
         .Manner => s.character.manner = MANNERS[at].clone()
         .Length => s.character.length = LENGTHS[at].clone()
@@ -85,7 +87,7 @@ pub fn Settings.pick(mut s: Settings, c: Choice, at: u64) {
 }
 
 test "every answer can be picked and is found again" {
-    for c in [Choice.Context, .Summary, .Language, .Manner, .Length, .First, .Hour, .TextSize, .Fps, .Texture, .Volume, .Bar, .Start] {
+    for c in [Choice.Context, .Summary, .Language, .Manner, .Length, .First, .Hour, .TextSize, .Fps, .Texture, .Volume, .Bar, .Start, .Updates] {
         for i in 0..c.labels().len() {
             let s = Settings {}
             s.pick(c, i)

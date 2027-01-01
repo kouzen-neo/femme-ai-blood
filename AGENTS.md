@@ -15,6 +15,7 @@ Run `blood check` and `blood test` after edits (both auto-sync disk).
 - Try the companion without a desktop under `sway` with `WLR_BACKENDS=headless WLR_RENDERER=pixman`.
 - `app/desktop.blood` decides between Wayland and X11 and talks to the X server itself. What a window manager has to know about the companion must be set before her window appears; try changes there with several of them under Xvfb.
 - `app/agents.blood` adds Femme to other agents. Try it with `HOME` set to an empty folder, never with the real one.
+- `core/update.blood` looks for a newer release and draws the popup; `app/update.blood` and `phone/java/.../Updater.java` put it in place. Try it with a package and `FEMME_RELEASES`, never with a real release.
 - `linux/build.sh` makes the AppImage and the tar.gz. Their version, and that of the Android app, is the newest heading of `CHANGELOG.md`. They must not contain the model or its `music.wav`, and neither must an APK that others get (`phone/build.sh` without a model folder). A library added to `linux/spare.txt` needs its package next to it, for the license.
 - How Femme behaves and when she makes which face is `core/persona.blood`; it is copied to `persona.md` on the first start.
 - `.github/workflows/build.yml` builds everything; a tag `v*` also releases it, so never push one without being asked.

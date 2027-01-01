@@ -16,6 +16,8 @@ pub struct Wires { jobs: std.sync.Channel<femme_core.Job>, parts: std.sync.Chann
 /// What the activity is sent for.
 const PICK: i32 = 1
 const COPY: i32 = 2
+const UPDATE: i32 = 3
+const STOP_UPDATE: i32 = 4
 
 pub struct Line { wires: std.sync.Shared<Wires> }
 

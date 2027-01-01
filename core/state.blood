@@ -73,16 +73,22 @@ pub enum Msg {
     Clear
     KeepChat
     ClearNow
+    /// Asks whether there is a newer Femme.
+    Check
+    Update
+    StopUpdate
+    Restart
+    Later
     Tick
 }
 
 /// What the settings ask of the main loop.
 @derive(Copy, Eq)
-pub enum Wish { Save, Models, Test, Keep, Clear, Stop, Again }
+pub enum Wish { News, Save, Models, Test, Keep, Clear, Stop, Again }
 
 /// What only the window or the phone can do.
 @derive(Eq)
-pub enum Errand { Picture, Paste, Copy { text: str }, Agent { agent: Agent, what: Setup } }
+pub enum Errand { Picture, Paste, Copy { text: str }, Agent { agent: Agent, what: Setup }, Update { release: Release }, StopUpdate, Restart }
 
 /// A message on its way, with at most one picture.
 pub struct Out { text: str, photos: Vec<Photo> = [] }
@@ -100,6 +106,7 @@ pub struct State {
     settings: Settings = Settings {}
     /// The settings, when they are open.
     form: Form = Form {}
+    update: Update = Update {}
     wishes: Vec<Wish> = []
     /// On a touch screen the keyboard only comes when a field was tapped.
     touch_screen: bool = false
@@ -368,6 +375,29 @@ pub fn on(mut s: State, move msg: Msg, mut cmds: ui.Cmds<Msg>) {
         .Forget { note } => {
             s.heart.drop_note(note)
             s.wishes.push(.Keep)
+        }
+        .Check => {
+            s.update.asked = true
+            s.update.said = "Asking GitHub…"
+            s.wishes.push(.News)
+        }
+        .Update => if s.update.release is .Some(r) && s.update.step == .Offered {
+            s.update.step = .Fetching
+            s.update.got = 0
+            s.update.trouble = ""
+            s.errands.push(.Update { release: r.clone() })
+        }
+        .StopUpdate => if s.update.step == .Fetching {
+            s.update.step = .Offered
+            s.errands.push(.StopUpdate)
+        }
+        .Restart => if s.update.step == .Ready {
+            s.update.step = .Leaving
+            s.errands.push(.Restart)
+        }
+        .Later => {
+            s.update.open = false
+            refocus(s, mut cmds)
         }
         .Tick => {}
         .Models => if !s.form.busy {

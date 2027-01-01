@@ -1,0 +1,92 @@
+/// Puts a newer Femme in the place of this one: the AppImage, or the files of the folder.
+namespace femme
+
+/// What is downloaded lies beside what it replaces, so that it only has to be renamed.
+const FRESH: str = ".femme-update"
+/// `$1` is the file to replace, `$2` the checksum. Runs in the folder with the download.
+const SWAP_IMAGE: str = r#"set -e
+echo "$2  part" | sha256sum -c - >/dev/null
+chmod 755 part
+mv -f part "$1""#
+/// `$1` is the folder to renew, `$2` the checksum. Only what comes in the package is replaced, and it is put back when a step fails.
+const SWAP_FOLDER: str = r#"set -e
+echo "$2  part" | sha256sum -c - >/dev/null
+rm -rf new old
+mkdir new old
+tar -xzf part -C new --strip-components=1
+[ -x new/femme ] && [ -x new/lib/femme ]
+back() { for f in $done; do rm -rf "$1/$f"; if [ -e "old/$f" ]; then mv "old/$f" "$1/$f"; fi; done; exit 1; }
+done=
+for f in $(ls new); do
+    done="$done $f"
+    if [ -e "$1/$f" ]; then mv "$1/$f" "old/$f" || back "$1"; fi
+    mv "new/$f" "$1/$f" || back "$1"
+done"#
+/// Starts `$1` once the program that runs this has ended.
+const AGAIN: str = r#"setsid sh -c 'while kill -0 "$2" 2>/dev/null; do sleep 0.1; done; exec "$1"' femme "$1" "$PPID" >/dev/null 2>&1 </dev/null &"#
+
+/// How this copy of Femme came here.
+struct Copy { image: str, own: str }
+
+fn this_copy() -> Copy needs { std.sys.Env } {
+    Copy { image: std.sys.Env.var_non_empty("APPIMAGE") ?? "", own: std.sys.Env.var_non_empty("FEMME_COMMAND") ?? "" }
+}
+
+/// How the package for it is called at the end; empty when it came in none.
+fn Copy.package(c: Copy) -> str { if c.image != "" { "-x86_64.AppImage" } else if c.own != "" { "-linux-x86_64.tar.gz" } else { "" } }
+
+priv fn Copy.folder(c: Copy) -> str { (std.path.parent(if c.image != "" { c.image } else { c.own }) ?? ".").clone() }
+
+priv fn say(parts: std.sync.Channel<femme_core.Part>, news: femme_core.Update.News) { let _ = parts.try_send(.Update { news: news.clone() }) }
+
+priv fn Copy.start(c: Copy, program: str, args: Vec<str>) -> Option<std.sys.IoChild> needs { std.sys.Process } {
+    let run = std.sys.command(program)
+    run.args = args.clone()
+    run.cwd = "${c.folder()}/$FRESH"
+    (try std.sys.spawn_io(run, std.sys.SpawnOptions.piped())).ok()
+}
+
+/// Downloads the release and puts it in place. Errands that come meanwhile go to `later`; `.StopUpdate` ends it.
+fn Copy.renew(c: Copy, r: femme_core.Release, errands: std.sync.Channel<femme_core.Errand>, mut later: Vec<femme_core.Errand>, parts: std.sync.Channel<femme_core.Part>) needs { std.sys.Process, std.sys.Fs } {
+    let work = "${c.folder()}/$FRESH"
+    if (try std.sys.Fs.make_dir_all(work)) is .Err(_) { return say(parts, .Broken { text: "This folder can't be written to: ${c.folder()}" }) }
+    let part = "$work/part"
+    // one of another release can't be finished
+    let of = "$work/of"
+    if (std.sys.Fs.read_text(of) ?? "") != r.sha256 { std.sys.Fs.remove(part) ?? () }
+    std.sys.Fs.write(of, std.bytes.of_str(r.sha256)) ?? ()
+    let got = size_of(part)
+    if got < r.bytes {
+        let fetching = c.start("curl", ["-fsSL", "-C", "-", "--connect-timeout", "20", "--speed-limit", "1", "--speed-time", "30", "-o", "part", r.url.clone()])
+        let .Some(child) = move fetching else { return say(parts, .Broken { text: "Install curl to download updates." }) }
+        let how: Option<std.sys.Exit> = .None
+        while how is .None {
+            match errands.recv_timeout(200_000_000) {
+                .Ok(.StopUpdate) | .Err(.Closed) => {
+                    std.sys.IoChild.abort(move child)
+                    return
+                }
+                .Ok(other) => later.push(other.clone())
+                .Err(_) => {}
+            }
+            say(parts, .Arriving { bytes: size_of(part) })
+            how = child.try_wait() catch { _ => .Some(.Code(1)) }
+        }
+        std.sys.IoChild.abort(move child)
+        got = size_of(part)
+        if how != .Some(.Code(0)) && got < r.bytes { return say(parts, .Broken { text: "The download broke off. Update goes on from there." }) }
+    }
+    say(parts, .Installing)
+    let swap = std.sys.command("sh")
+    swap.args = if c.image != "" { ["-c", SWAP_IMAGE, "femme", c.image.clone(), r.sha256.clone()] } else { ["-c", SWAP_FOLDER, "femme", c.folder(), r.sha256.clone()] }
+    swap.cwd = work.clone()
+    let done = (try std.sys.run_bytes(swap, OUTPUT_MOST)).ok()
+    let well = done is .Some(out) && out.status == .Code(0)
+    let _ = run("rm", ["-rf", work])
+    say(parts, if well { .Ready } else { .Broken { text: "It could not be installed. This Femme is unchanged." } })
+}
+
+priv fn size_of(path: str) -> u64 needs { std.sys.Fs } { match (try std.sys.Fs.lstat(path)) { .Ok(s) => s.len, .Err(_) => 0 } }
+
+/// Has Femme start again as soon as this program has ended.
+fn Copy.again(c: Copy) needs { std.sys.Process } { let _ = run("sh", ["-c", AGAIN, "femme", if c.image != "" { c.image.clone() } else { c.own.clone() }]) }

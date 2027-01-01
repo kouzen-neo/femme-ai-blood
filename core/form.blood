@@ -176,6 +176,7 @@ fn form(s: State, f: Form, p: Places, mut v: ui.View<Msg>) {
                     choices(f, .Fps, "Frames per second", k, mut v)
                     choices(f, .Texture, "Picture quality, from the next start", k, mut v)
                     if !s.touch_screen { choices(f, .Start, "Opens as", k, mut v) }
+                    if s.update.package != "" { updates(s, f, k, mut v) }
                 }
                 .Sound => {
                     v.text("music_label", "Music", k.label)
@@ -188,6 +189,15 @@ fn form(s: State, f: Form, p: Places, mut v: ui.View<Msg>) {
                 .Memory => memory_tab(s, f, k, mut v)
             }
         }
+    }
+}
+
+/// Whether she looks for updates, and a look right now.
+priv fn updates(s: State, f: Form, k: Inks, mut v: ui.View<Msg>) {
+    choices(f, .Updates, "Look for updates at the start", k, mut v)
+    v.row("check", ui.Box { w: .Fill, h: .Hug, gap: 10.0, align: .Center }) { mut v =>
+        v.button_styled("now", "Check now", k.quiet, .Check)
+        v.text("said", if s.update.said != "" { s.update.said.clone() } else { "This is Femme $VERSION." }, k.label)
     }
 }
 
