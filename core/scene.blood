@@ -59,7 +59,9 @@ pub fn follow(mut w: ui.Scene<Msg>, mut s: State, now: u64) -> bool {
     let log = log_id()
     let range = w.scroll_range_of(log) ?? return false
     let at = w.scroll_of(log)
-    let moved = range.most > s.log_end && at >= s.log_end - 2.0 && w.eph.scroll_by(log, range.most - at, range.most, now)
+    let more = range.most - at
+    // glides after the words; a whole conversation that has just been opened is there at once
+    let moved = range.most > s.log_end && at >= s.log_end - 2.0 && (if more > s.h { w.eph.scroll_by(log, more, range.most, now) } else { w.eph.scroll_wheel_notch(log, more, range.most, now) })
     s.log_end = range.most
     moved
 }

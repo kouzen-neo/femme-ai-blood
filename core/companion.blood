@@ -53,7 +53,7 @@ fn companion(s: State, mut v: ui.View<Msg>) {
                 if s.carrying() { remark("Let go to put her here", mut v) }
                 else if s.words { words(s, mut v) }
                 if s.pointer is .Some(_) || s.draft != "" || (s.focused && s.typing_in == entry()) {
-                    v.row("entry", ui.Box { w: .Fill, h: .Hug, gap: 6.0, align: .Center }) { mut v => entry_field(s, mut v) }
+                    v.row("entry", ui.Box { w: .Fill, h: .Hug, gap: 6.0, align: .Center, style: v.style(ui.Style { fade_enter: true, fade_exit: true }) }) { mut v => entry_field(s, mut v) }
                 }
             }
         }
@@ -69,7 +69,7 @@ fn State.carrying(s: State) -> bool { s.companion && std.f32.abs(s.held_x) + std
 
 /// Something small in gray, such as that she is typing.
 priv fn remark(text: str, mut v: ui.View<Msg>) {
-    let back = v.style(ui.Style { bg: .Some(ink(BACK)), radius: 8.0 })
+    let back = v.style(ui.Style { bg: .Some(ink(BACK)), radius: 8.0, fade_enter: true, fade_exit: true })
     let small = v.style(ui.Style { font: ui.Font.sized(13.0, ui.FACE_REGULAR), color: .Some(ink(MUTED)) })
     v.col("remark", ui.Box { w: .Hug, h: .Hug, pad: ui.Insets.xy(10.0, 6.0), style: back }) { mut v => v.text("text", text, small) }
 }
@@ -80,7 +80,7 @@ priv fn words(s: State, mut v: ui.View<Msg>) {
         if s.status != "" { remark(s.status, mut v) }
         return
     }
-    let back = v.style(ui.Style { bg: .Some(ink(BACK)), radius: 10.0 })
+    let back = v.style(ui.Style { bg: .Some(ink(BACK)), radius: 10.0, fade_enter: true, fade_exit: true })
     v.col("words", ui.Box { w: .Fill, h: .Hug, pad: ui.Insets.xy(12.0, 10.0), gap: 3.0, style: back }) { mut v =>
         let text = v.style(ui.Style { font: text_font(s), color: .Some(ink(TEXT)) })
         let lines = s.log[n - 1].lines.len()

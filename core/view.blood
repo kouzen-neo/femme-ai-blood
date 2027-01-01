@@ -20,6 +20,9 @@ pub const BODY_SIZE: f32 = 15.0
 
 pub fn body_font() -> ui.Font { ui.Font.sized(BODY_SIZE, ui.FACE_REGULAR) }
 
+/// Comes in softly, from a little below.
+fn arriving() -> ui.Style { ui.Style { fade_enter: true, enter_dy: 8.0 } }
+
 fn quiet_button() -> ui.Style {
     ui.Style {
         font: ui.Font.sized(13.0, ui.FACE_REGULAR), color: .Some(ink(MUTED)), hover_color: .Some(ink(TEXT))
@@ -103,7 +106,7 @@ fn on_her(mut v: ui.View<Msg>) {
 }
 
 priv fn chat(s: State, p: Places, mut v: ui.View<Msg>) {
-    v.col("chat", ui.Box { w: .Fixed(p.chat_w), h: .Fixed(p.chat_h), pad: ui.Insets.all(PAD), gap: 12.0 }) { mut v =>
+    v.col("chat", ui.Box { w: .Fixed(p.chat_w), h: .Fixed(p.chat_h), pad: ui.Insets.all(PAD), gap: 12.0, style: v.style(ui.Style { fade_enter: true }) }) { mut v =>
         v.scroll("log", ui.Box { w: .Fill, h: .Fill, gap: 16.0 }) { mut v =>
             for i in 0..s.log.len() { bubble(s, i, mut v) }
         }
@@ -145,7 +148,7 @@ const PICTURE: f32 = 220.0
 
 priv fn bubble(s: State, i: u64, mut v: ui.View<Msg>) {
     let last = i + 1 == s.log.len()
-    v.col_ix(i, ui.Box { w: .Fill, h: .Hug, gap: 4.0 }) { mut v =>
+    v.col_ix(i, ui.Box { w: .Fill, h: .Hug, gap: 4.0, style: v.style(arriving()) }) { mut v =>
         let name = v.style(ui.Style { font: ui.Font.sized(13.0, ui.FACE_MEDIUM), color: .Some(ink(MUTED)) })
         v.text("who", match s.log[i].who { .You => "You", .Femme => "Femme" }, name)
         v.col("text", ui.Box { w: .Fill, h: .Hug, gap: 4.0 }) { mut v =>
@@ -159,7 +162,7 @@ priv fn bubble(s: State, i: u64, mut v: ui.View<Msg>) {
         v.on_click(.Pick { line: i })
         let newest = last && s.log[i].who is .Femme && !s.answering
         if (newest || s.picked == .Some(i)) && s.log[i].text != "" {
-            v.row("tools", ui.Box { w: .Fill, h: .Hug, gap: 14.0 }) { mut v =>
+            v.row("tools", ui.Box { w: .Fill, h: .Hug, gap: 14.0, style: v.style(ui.Style { fade_enter: true }) }) { mut v =>
                 let word = v.style(ui.Style { bg: .Some(ui.Color.clear()), hover_bg: .Some(ui.Color.clear()), font: ui.Font.sized(13.0, ui.FACE_REGULAR), color: .Some(ink(MUTED)), hover_color: .Some(ink(TEXT)), pad: ui.Insets.xy(0.0, 6.0) })
                 v.button_styled("copy", if s.copied == .Some(i) { "Copied" } else { "Copy" }, word, .Copy { line: i })
                 if newest && s.can_redo { v.button_styled("again", "Try again", word, .Again) }
@@ -183,5 +186,32 @@ test "the message field and the conversation are where the code looks for them" 
     s.form.open = true
     w.invalidate()
     let _ = w.step(s, mut shell, ui.OutlineText {})
-    assert w.slab.v.decl.find(form_id("key")) is .Some(_)
+    assert w.slab.v.decl.find(form_id(.Ai, "key")) is .Some(_)
+}
+
+priv fn says_more(mut s: State, n: u64) { for _ in 0..n { s.log.push(Line { who: .Femme, text: "Hello", raw: "Hello", lines: ["Hello"] }) } }
+
+test "the conversation glides to a new line and leaves someone who reads above alone" {
+    let s = State { w: 400.0, h: 800.0 }
+    let w = ui.Scene.open<Msg>(1024, 400.0, 800.0)
+    let shell = ui.FakeShell {}
+    says_more(mut s, 20)
+    let _ = w.step(s, mut shell, ui.OutlineText {})
+    s.log_end = -1.0
+    assert follow(mut w, mut s, w.now_ns)
+    let end = w.scroll_of(log_id())
+    assert end > 0.0
+    let _ = w.step(s, mut shell, ui.OutlineText {})
+    w.eph.finish_wheel_eases(w.now_ns)
+    says_more(mut s, 1)
+    w.invalidate()
+    let _ = w.step(s, mut shell, ui.OutlineText {})
+    assert follow(mut w, mut s, w.now_ns)
+    assert w.scroll_of(log_id()) > end
+    assert w.eph.scroll_at(log_id(), w.now_ns).x < w.scroll_of(log_id())
+    let _ = w.eph.scroll_by(log_id(), -100.0, s.log_end, w.now_ns)
+    says_more(mut s, 1)
+    w.invalidate()
+    let _ = w.step(s, mut shell, ui.OutlineText {})
+    assert !follow(mut w, mut s, w.now_ns)
 }

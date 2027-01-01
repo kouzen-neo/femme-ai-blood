@@ -202,7 +202,7 @@ pub fn entry() -> ui.Id { all().child("chat").child("entry").child("text") }
 
 pub fn log_id() -> ui.Id { all().child("chat").child("log") }
 
-pub fn form_id(field: str) -> ui.Id { all().child("settings").child("form").child(field) }
+pub fn form_id(tab: Tab, field: str) -> ui.Id { all().child("settings").child(tab.name()).child(field) }
 
 /// What was typed for a provider, ready to be saved.
 priv fn filled(a: Api, saved: Settings) -> Api { Api { provider: a.provider.clone(), url: a.url.trim().clone(), model: a.model.trim().clone(), key: saved.key_for(a) } }
@@ -371,11 +371,11 @@ pub struct Field { value: str, hint: str, kind: Field.Kind }
 pub fn State.read_field(s: State, id: ui.Id) -> Option<Field> {
     if id == entry() { return .Some(Field { value: s.draft.clone(), hint: "Write a message", kind: .Message }) }
     if !s.form.open { return .None }
-    if id == form_id("url") && s.form.api.kind() == .Compatible { return .Some(Field { value: s.form.api.url.clone(), hint: URL_HINT.clone(), kind: .Address }) }
-    if id == form_id("key") { return .Some(Field { value: s.form.api.key.clone(), hint: s.form.key_hint(s.settings), kind: .Secret }) }
-    if id == form_id("model") { return .Some(Field { value: s.form.api.model.clone(), hint: MODEL_HINT.clone(), kind: .Name }) }
-    if id == form_id("name") { return .Some(Field { value: s.form.set.character.name.clone(), hint: NAME_HINT.clone(), kind: .Name }) }
-    if id == form_id("wishes") { return .Some(Field { value: s.form.set.character.notes.clone(), hint: WISHES_HINT.clone(), kind: .Name }) }
+    if id == form_id(.Ai, "url") && s.form.api.kind() == .Compatible { return .Some(Field { value: s.form.api.url.clone(), hint: URL_HINT.clone(), kind: .Address }) }
+    if id == form_id(.Ai, "key") { return .Some(Field { value: s.form.api.key.clone(), hint: s.form.key_hint(s.settings), kind: .Secret }) }
+    if id == form_id(.Ai, "model") { return .Some(Field { value: s.form.api.model.clone(), hint: MODEL_HINT.clone(), kind: .Name }) }
+    if id == form_id(.Femme, "name") { return .Some(Field { value: s.form.set.character.name.clone(), hint: NAME_HINT.clone(), kind: .Name }) }
+    if id == form_id(.Femme, "wishes") { return .Some(Field { value: s.form.set.character.notes.clone(), hint: WISHES_HINT.clone(), kind: .Name }) }
     .None
 }
 
@@ -383,15 +383,15 @@ pub fn State.write_field(mut s: State, id: ui.Id, text: str) {
     if id == entry() {
         s.draft = text.clone()
         s.typed = true
-    } else if id == form_id("url") {
+    } else if id == form_id(.Ai, "url") {
         s.form.api.url = text.clone()
-    } else if id == form_id("key") {
+    } else if id == form_id(.Ai, "key") {
         s.form.api.key = text.clone()
-    } else if id == form_id("model") {
+    } else if id == form_id(.Ai, "model") {
         s.form.api.model = text.clone()
-    } else if id == form_id("name") {
+    } else if id == form_id(.Femme, "name") {
         s.form.set.character.name = text.clone()
-    } else if id == form_id("wishes") {
+    } else if id == form_id(.Femme, "wishes") {
         s.form.set.character.notes = text.clone()
     }
 }
