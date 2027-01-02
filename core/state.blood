@@ -1,6 +1,6 @@
 namespace femme_core
 
-pub enum Who { You, Femme }
+pub enum Who { You, Her }
 
 /// `lines` is `text` broken to fit `width`.
 pub struct Line {
@@ -26,7 +26,7 @@ pub enum Msg {
     /// Ends the answer that is coming, and asks for another one.
     Stop
     Again
-    /// Shows what can be done with a line; the newest of Femme shows it anyway.
+    /// Shows what can be done with a line; her newest shows it anyway.
     Pick { line: u64 }
     Copy { line: u64 }
     /// Asks for a picture to send, and leaves it out again.
@@ -36,9 +36,9 @@ pub enum Msg {
     /// Out of the window, onto the desktop.
     Companion
     View
-    /// Femme is dragged; the pointer went this far since the press.
-    /// The pointer pressed her there in the window.
+        /// The pointer pressed her there in the window.
     Grab { x: f32, y: f32 }
+    /// Dragged; the pointer went this far since the press.
     Held { dx: f32, dy: f32 }
     LetGo
     Zoom { times: f32, x: f32, y: f32 }
@@ -56,6 +56,12 @@ pub enum Msg {
     /// Copies the setup for an agent, as a prompt or as JSON.
     CopySetup { json: bool }
     Setting { what: Choice, at: u64 }
+    /// Chooses a character, brings a new one in, and takes one away; `Dismiss` asks first.
+    Become { who: str }
+    Adopt
+    Dismiss { who: str }
+    KeepThem
+    DismissNow
     Provider { name: str }
     Url { text: str }
     Key { text: str }
@@ -88,7 +94,7 @@ pub enum Wish { News, Save, Models, Test, Keep, Clear, Stop, Again }
 
 /// What only the window or the phone can do.
 @derive(Eq)
-pub enum Errand { Picture, Paste, Copy { text: str }, Agent { agent: Agent, what: Setup }, Update { release: Release }, StopUpdate, Restart }
+pub enum Errand { Picture, Adopt, Paste, Copy { text: str }, Agent { agent: Agent, what: Setup }, Update { release: Release }, StopUpdate, Restart }
 
 /// A message on its way, with at most one picture.
 pub struct Out { text: str, photos: Vec<Photo> = [] }
@@ -104,6 +110,13 @@ pub enum Gesture {
 
 pub struct State {
     settings: Settings = Settings {}
+    /// Who is in the window, and everyone there is.
+    role: Role = femme()
+    cast: Vec<Known> = []
+    /// Whose files can go.
+    dismissed: Vec<str> = []
+    /// The files of who is in the window were replaced.
+    renewed: bool = false
     /// The settings, when they are open.
     form: Form = Form {}
     update: Update = Update {}
@@ -170,7 +183,7 @@ pub struct State {
     /// The draft changed since the last frame.
     typed: bool = false
     heart: Heart = Heart {}
-    /// How Darling touched her since her last line was asked for.
+    /// How she was touched since her last line was asked for.
     touches: Vec<Spot> = []
     /// Day and time, in words.
     clock: str = ""
@@ -308,6 +321,22 @@ pub fn on(mut s: State, move msg: Msg, mut cmds: ui.Cmds<Msg>) {
             s.form.agents_said = if json { "Copied. Merge it into the agent's MCP file." } else { "Copied. Paste it into your agent." }
         }
         .Setting { what, at } => s.form.set.pick(what, at)
+        .Become { who } => s.form.set.become(who)
+        .Adopt => if !s.form.adopting {
+            s.form.adopting = true
+            s.form.cast_said = ""
+            s.errands.push(.Adopt)
+        }
+        .Dismiss { who } => s.form.leaving = move who
+        .KeepThem => s.form.leaving = ""
+        .DismissNow => {
+            let who = std.mem.take(mut s.form.leaving)
+            if who != "" && who != s.settings.who {
+                if s.form.set.who == who { s.form.set.become(s.settings.who) }
+                s.cast.retain { k => k.id != who }
+                s.dismissed.push(move who)
+            }
+        }
         .Name { text } => s.form.set.character.name = move text
         .Wishes { text } => s.form.set.character.notes = move text
         .Calm => {
@@ -432,8 +461,8 @@ pub fn State.read_field(s: State, id: ui.Id) -> Option<Field> {
     if id == form_id(.Ai, "url") && s.form.api.kind() == .Compatible { return .Some(Field { value: s.form.api.url.clone(), hint: URL_HINT.clone(), kind: .Address }) }
     if id == form_id(.Ai, "key") { return .Some(Field { value: s.form.api.key.clone(), hint: s.form.key_hint(s.settings), kind: .Secret }) }
     if id == form_id(.Ai, "model") { return .Some(Field { value: s.form.api.model.clone(), hint: MODEL_HINT.clone(), kind: .Name }) }
-    if id == form_id(.Femme, "name") { return .Some(Field { value: s.form.set.character.name.clone(), hint: NAME_HINT.clone(), kind: .Name }) }
-    if id == form_id(.Femme, "wishes") { return .Some(Field { value: s.form.set.character.notes.clone(), hint: WISHES_HINT.clone(), kind: .Name }) }
+    if id == form_id(.Character, "name") { return .Some(Field { value: s.form.set.character.name.clone(), hint: s.name_hint(), kind: .Name }) }
+    if id == form_id(.Character, "wishes") { return .Some(Field { value: s.form.set.character.notes.clone(), hint: WISHES_HINT.clone(), kind: .Name }) }
     .None
 }
 
@@ -447,13 +476,20 @@ pub fn State.write_field(mut s: State, id: ui.Id, text: str) {
         s.form.api.key = text.clone()
     } else if id == form_id(.Ai, "model") {
         s.form.api.model = text.clone()
-    } else if id == form_id(.Femme, "name") {
+    } else if id == form_id(.Character, "name") {
         s.form.set.character.name = text.clone()
-    } else if id == form_id(.Femme, "wishes") {
+    } else if id == form_id(.Character, "wishes") {
         s.form.set.character.notes = text.clone()
     }
 }
 
-pub fn said(log: Vec<Line>) -> Vec<Said> {
-    [Said { who: match l.who { .You => "You", .Femme => "Femme" }, text: if l.raw != "" { l.raw.clone() } else { l.text.clone() }, picture: l.picture.clone() } for l in log]
+/// What the field for the person's name shows while it is empty.
+fn State.name_hint(s: State) -> str {
+    for k in s.cast { if k.id == s.form.set.who && k.calls_you.trim() != "" { return k.calls_you.clone() } }
+    "Your name"
+}
+
+/// The conversation as it is kept. Every line that isn't the person's is hers.
+pub fn said(log: Vec<Line>, name: str) -> Vec<Said> {
+    [Said { who: match l.who { .You => "You", .Her => name.clone() }, text: if l.raw != "" { l.raw.clone() } else { l.text.clone() }, picture: l.picture.clone() } for l in log]
 }

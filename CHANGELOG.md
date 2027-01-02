@@ -4,6 +4,11 @@ All notable changes to Femme, newest first.
 
 ## 0.2.1 (not released yet)
 
+### Characters
+- **Femme isn't alone any more.** Settings > Character adds other characters from a Live2D model or a zip, and switches between them while Femme runs. Each has their own persona, conversation, mood, memory and music. See
+  [Characters](docs/characters.md).
+
+### Other
 - A new icon, taken from her model.
 
 ## 0.2.0 (2027-01-01)

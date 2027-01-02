@@ -76,7 +76,7 @@ pub fn answer_text(order: femme_core.Order, a: femme_core.Answer) -> str {
             if a.now == "" { said } else if said == "" { "(${a.now})" } else { "$said\n(${a.now})" }
         }
         .History { .. } => std.text.join(["${m.who}: ${with_picture(m)}" for m in a.messages], "\n")
-        .State => "view: ${a.view}\nexpressions: ${femme_core.listed(a.faces)}\nmotions: ${femme_core.listed(a.motions)}\n\n${a.persona}\n\n${a.now}"
+        .State => "name: ${a.name}\nview: ${a.view}\nexpressions: ${femme_core.listed(a.faces)}\nmotions: ${femme_core.listed(a.motions)}\n\n${a.persona}\n\n${a.now}"
         _ => ""
     }
 }

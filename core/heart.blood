@@ -1,4 +1,4 @@
-/// What lasts in Femme: her mood, how drunk she is, how close the two are and what she remembers.
+/// What lasts in a character: her mood, how drunk she is, how close the two are and what she remembers.
 namespace femme_core
 
 @derive(Copy, Eq, std.Json)
@@ -121,19 +121,6 @@ pub fn Heart.forget(mut h: Heart, words: str) -> u64 {
     before - h.notes.len()
 }
 
-/// The mood a face leaves behind.
-pub fn after_face(face: str) -> Option<(Feeling, f32)> {
-    match face {
-        "Joy" | "Laugh" | "Chuckle" | "Grin" => .Some((Feeling.Happy, 0.45))
-        "SoftSmile" => .Some((Feeling.Happy, 0.3))
-        "Glare" => .Some((Feeling.Angry, 0.7))
-        "Teary" => .Some((Feeling.Sad, 0.7))
-        "Uneasy" | "Sigh" => .Some((Feeling.Sad, 0.35))
-        "Bashful" | "Flustered" => .Some((Feeling.Shy, 0.7))
-        _ => .None
-    }
-}
-
 priv fn drunk_word(d: f32) -> str {
     if d < 0.15 { "sober" } else if d < 0.45 { "tipsy" } else if d < 0.8 { "drunk" } else { "wasted" }
 }
@@ -152,11 +139,12 @@ pub fn Heart.label(h: Heart) -> str {
 }
 
 /// Her state in words, for whoever writes her lines.
-pub fn Heart.told(h: Heart) -> str {
+pub fn Heart.told(h: Heart, r: Role) -> str {
     let mood = if h.strength <= 0.1 || h.feeling is .Calm { "calm" } else if h.strength < 0.45 { "a little ${feeling_word(h.feeling)}" } else { feeling_word(h.feeling) }
-    let bond = if h.closeness < 0.1 { "a new guest" } else if h.closeness < 0.4 { "a regular" } else if h.closeness < 0.75 { "a close friend" } else { "your favourite, who knows you better than anyone" }
-    let out = "You are $mood and ${drunk_word(h.drunk)}. Darling is $bond."
-    if h.notes.len() > 0 { out.push(" You remember about Darling: ${std.text.join(h.notes, "; ")}.") }
+    let guest = r.place != ""
+    let bond = if h.closeness < 0.1 { if guest { "a new guest" } else { "someone you have just met" } } else if h.closeness < 0.4 { if guest { "a regular" } else { "a familiar face" } } else if h.closeness < 0.75 { "a close friend" } else { "your favourite, who knows you better than anyone" }
+    let out = "You are $mood${if r.drinks { " and ${drunk_word(h.drunk)}" } else { "" }}. ${r.you_first()} is $bond."
+    if h.notes.len() > 0 { out.push(" You remember about ${r.you()}: ${std.text.join(h.notes, "; ")}.") }
     out
 }
 

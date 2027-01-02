@@ -8,9 +8,9 @@ priv fn ask_shell(s: Setup, mut sh: ui.app.Shell<u32, femme_core.Ask>) {
     if s.way is .Some(_) { sh.every("look", std.time.millis(200), .Look) }
 }
 
-/// The model in a folder or in the folders below it, or the file itself.
+/// A model, or a file that brings one, in a folder or in the folders below it, or the file itself.
 fn model_in(path: str, deep: u32) -> Option<str> needs { std.sys.Fs } {
-    if path.ends_with(".model3.json") { return if std.sys.Fs.exists(path) ?? false { .Some(path.clone()) } else { .None } }
+    if femme_core.brings_character(path) { return if std.sys.Fs.exists(path) ?? false { .Some(path.clone()) } else { .None } }
     let inside = (try std.sys.Fs.list(path)).ok() ?? return .None
     for e in inside { if e.name.ends_with(".model3.json") { return .Some("$path/${e.name}") } }
     if deep == 0 { return .None }

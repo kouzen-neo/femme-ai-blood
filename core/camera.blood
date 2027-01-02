@@ -1,9 +1,16 @@
-/// Where Femme stands in the picture. Everything is kept in her own units, so that a window of another size shows the same.
+/// Where the character stands in the picture. Everything is kept in her own units, so that a window of another size shows the same.
 namespace femme_core
 
 /// The model's edges when it stands still, in model units.
 @derive(Copy)
-pub struct Extent { left: f32, right: f32, top: f32, bottom: f32 }
+pub struct Extent {
+    left: f32
+    right: f32
+    top: f32
+    bottom: f32
+    /// Close up shows this share of the height, from the top.
+    close: f32 = CLOSE_UP
+}
 
 pub fn Extent.height(e: Extent) -> f32 { e.top - e.bottom }
 
@@ -18,7 +25,6 @@ pub struct Camera {
     y: f32 = 0.0
 }
 
-/// Close up shows this share of the height, from the top.
 const CLOSE_UP: f32 = 0.4
 /// The smallest and largest she gets, against her whole body filling the picture.
 const SMALLEST: f32 = 0.4
@@ -32,9 +38,9 @@ priv struct Stand { scale: f32, x: f32, y: f32 }
 
 /// `near` runs from 0, the whole body, to 1, close up.
 priv fn stand(e: Extent, near: f32, w: f32, h: f32) -> Stand {
-    let tall = e.height() * (1.08 - (1.08 - CLOSE_UP) * near)
+    let tall = e.height() * (1.08 - (1.08 - e.close) * near)
     let width = (e.right - e.left) * 1.08
-    let wide = width + (std.f32.min(width, e.height() * CLOSE_UP * 0.8) - width) * near
+    let wide = width + (std.f32.min(width, e.height() * e.close * 0.8) - width) * near
     let scale = std.f32.max(std.f32.min(h / tall, w / wide), 0.001)
     // close up holds on to the top of the head, the whole body stands in the middle
     let (middle, held) = ((e.top + e.bottom) / 2.0, e.top + e.height() * 0.04 - h / 2.0 / scale)

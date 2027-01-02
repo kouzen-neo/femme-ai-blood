@@ -11,13 +11,14 @@ pub fn load(vm: u64, reserved: u64) -> i32 {
 }
 
 /// What the threads share.
-pub struct Wires { jobs: std.sync.Channel<femme_core.Job>, parts: std.sync.Channel<femme_core.Part>, music: std.sync.Channel<u32>, errands: std.sync.Channel<i32> }
+pub struct Wires { jobs: std.sync.Channel<femme_core.Job>, parts: std.sync.Channel<femme_core.Part>, music: std.sync.Channel<femme_core.Tune>, errands: std.sync.Channel<i32> }
 
 /// What the activity is sent for.
 const PICK: i32 = 1
 const COPY: i32 = 2
 const UPDATE: i32 = 3
 const STOP_UPDATE: i32 = 4
+const ADOPT: i32 = 5
 
 pub struct Line { wires: std.sync.Shared<Wires> }
 
@@ -82,7 +83,7 @@ pub fn play(env: u64, class: u64, line: u64) {
     let _ = (env, class)
     let taken = std.hot.try_box_into_inner<Line>(line)
     if move taken is .Some(l) {
-        provide { AAudio, std.sys.Host } { std.sync.Shared.with(l.wires) { w => play_music(w.music, std.sys.Env.var_non_empty("FEMME_MODEL") ?? "") } }
+        provide { AAudio, std.sys.Host } { std.sync.Shared.with(l.wires) { w => play_music(w.music) } }
         hang_up(move l)
     }
 }

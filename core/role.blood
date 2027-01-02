@@ -1,0 +1,135 @@
+/// Who stands in the window. Femme is built in; every other character has a folder with a `character.json`, a
+/// `persona.md` and a model.
+namespace femme_core
+
+/// The names of the faces a character makes for each mood, the usual one first.
+@derive(std.Json)
+pub struct Faces {
+    happy: Vec<str> = []
+    sad: Vec<str> = []
+    angry: Vec<str> = []
+    shy: Vec<str> = []
+    surprised: Vec<str> = []
+    unsure: Vec<str> = []
+    sleepy: Vec<str> = []
+    /// Those that say less than the others.
+    slight: Vec<str> = []
+}
+
+/// What is in a `character.json`.
+@derive(std.Json)
+pub struct Role {
+    name: str = ""
+    /// The `.model3.json` in the folder.
+    model: str = ""
+    /// What the person is called unless they set a name themself.
+    @std.Json(omit_empty: true) calls_you: str = ""
+    /// In a few words, such as "a bar owner".
+    @std.Json(omit_empty: true) about: str = ""
+    /// Where the two meet, such as "your bar".
+    @std.Json(omit_empty: true) place: str = ""
+    /// Drinks with the person and gets drunk.
+    drinks: bool = false
+    /// What is left out is guessed from the names of the faces.
+    faces: Faces = Faces {}
+}
+
+/// A character to choose. The id of Femme is empty, that of the others is the name of their folder.
+@derive(Eq, std.Json)
+pub struct Known {
+    id: str
+    name: str
+    /// What they call the person.
+    calls_you: str = ""
+}
+
+pub fn femme() -> Role {
+    Role {
+        name: "Femme", calls_you: "Darling", about: "a bar owner", place: "your bar", drinks: true
+        faces: Faces {
+            happy: ["Joy", "Laugh", "Chuckle", "Grin", "SoftSmile"], sad: ["Teary", "Uneasy", "Sigh"], angry: ["Glare"], shy: ["Bashful", "Flustered"]
+            surprised: ["Shock"], unsure: ["Doubt"], sleepy: ["Sleepy"], slight: ["SoftSmile", "Uneasy", "Sigh"]
+        }
+    }
+}
+
+/// How the person is called in what the writer of the lines is told.
+pub fn Role.you(r: Role) -> str { if r.calls_you.trim() == "" { "the person" } else { r.calls_you.trim().clone() } }
+
+/// The same at the start of a sentence.
+pub fn Role.you_first(r: Role) -> str { if r.calls_you.trim() == "" { "The person" } else { capital(r.calls_you.trim()) } }
+
+/// The same with a capital letter; not for empty texts.
+fn capital(text: str) -> str {
+    let first: u64 = 1
+    while !text.is_char_boundary(first) { first += 1 }
+    "${text[..first].upper()}${text[first..]}"
+}
+
+priv fn these(names: Vec<str>, words: [str]) -> Vec<str> {
+    let out: Vec<str> = []
+    for w in words { for n in names { if n.lower().contains(w) && !out.contains(n) { out.push(n.clone()) } } }
+    out
+}
+
+/// Guesses the moods that weren't given from the names of the model's faces.
+pub fn Role.know(mut r: Role, names: Vec<str>) {
+    for (to, words) in [
+        (0u32, ["happy", "joy", "smile", "laugh", "grin"])
+        (1, ["sad", "cry", "tear", "gloom", "lonely"])
+        (2, ["angry", "anger", "mad", "glare", "annoy"])
+        (3, ["shy", "blush", "embarrass", "bashful", "fluster"])
+        (4, ["surpris", "shock", "astonish", "wonder", "amaze"])
+        (5, ["unimpressed", "doubt", "nervous", "confus", "think"])
+        (6, ["sleepy", "tired", "drowsy", "relaxed", "relieved"])
+    ] {
+        let found = these(names, words)
+        match to {
+            0 => if r.faces.happy.len() == 0 { r.faces.happy = move found }
+            1 => if r.faces.sad.len() == 0 { r.faces.sad = move found }
+            2 => if r.faces.angry.len() == 0 { r.faces.angry = move found }
+            3 => if r.faces.shy.len() == 0 { r.faces.shy = move found }
+            4 => if r.faces.surprised.len() == 0 { r.faces.surprised = move found }
+            5 => if r.faces.unsure.len() == 0 { r.faces.unsure = move found }
+            _ => if r.faces.sleepy.len() == 0 { r.faces.sleepy = move found }
+        }
+    }
+}
+
+/// The mood a face leaves behind.
+pub fn Faces.mood(f: Faces, face: str) -> Option<(Feeling, f32)> {
+    let slight = f.slight.contains(face)
+    if f.angry.contains(face) { return .Some((Feeling.Angry, 0.7)) }
+    if f.sad.contains(face) { return .Some((Feeling.Sad, if slight { 0.35 } else { 0.7 })) }
+    if f.shy.contains(face) { return .Some((Feeling.Shy, 0.7)) }
+    if f.happy.contains(face) { return .Some((Feeling.Happy, if slight { 0.3 } else { 0.45 })) }
+    .None
+}
+
+/// A first `persona.md` for a character that came without one. The person can write a better one.
+pub fn Role.persona(r: Role) -> str {
+    let out = "You are ${r.name}.\n\nWho you are:\n- You are an adult, warm and curious, with a mind of your own.\n- You like the company of the person you talk with.\n\nHow you talk:\n- Short, lively sentences. One to three unless you are asked for more.\n- Answer in the language the person writes in.\n- When they need real help, help properly and stay in character while you do.\n- If they are really struggling, drop the act and care for them.\n"
+    let lines: Vec<str> = []
+    for (when, names) in [
+        ("Delight, good news, jokes", r.faces.happy.clone()), ("Something sad", r.faces.sad.clone()), ("You are angry", r.faces.angry.clone())
+        ("A compliment, something bold", r.faces.shy.clone()), ("A surprise", r.faces.surprised.clone()), ("You have your doubts", r.faces.unsure.clone()), ("Late at night", r.faces.sleepy.clone())
+    ] { if names.len() > 0 { lines.push("- $when: ${std.text.join(names, " or ")}.") } }
+    if lines.len() > 0 { out.push("\nYour faces. Your resting face is right for most of what you say. Make a face only when the moment calls for one:\n${std.text.join(lines, "\n")}\n") }
+    out
+}
+
+test "moods are guessed from the names of faces" {
+    let r = Role { name: "Ann" }
+    r.know(["smile", "Angry", "Cry_2", "pout"])
+    assert r.faces.happy == ["smile"] && r.faces.angry == ["Angry"] && r.faces.sad == ["Cry_2"] && r.faces.shy.len() == 0
+    assert r.faces.mood("Angry") is .Some((.Angry, _)) && r.faces.mood("pout") is .None
+    assert r.persona().contains("smile") && !r.persona().contains("A surprise")
+}
+
+test "a sentence starts with a capital letter" { assert (Role { calls_you: "my dear" }).you_first() == "My dear" && (Role {}).you_first() == "The person" }
+
+test "Femme's faces leave the moods they always did" {
+    let f = femme().faces
+    assert f.mood("Joy") == .Some((Feeling.Happy, 0.45)) && f.mood("SoftSmile") == .Some((Feeling.Happy, 0.3))
+    assert f.mood("Teary") == .Some((Feeling.Sad, 0.7)) && f.mood("Sigh") == .Some((Feeling.Sad, 0.35)) && f.mood("Wink") is .None
+}

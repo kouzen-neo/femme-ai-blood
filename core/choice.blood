@@ -21,7 +21,7 @@ pub fn Choice.labels(c: Choice) -> Vec<str> {
         .Context => ["20", "40", "80"]
         .Summary | .Bar | .Updates => ["On", "Off"]
         .Language => ["Yours", "English", "Indonesian"]
-        .Manner => ["As in the game", "Soft", "Wild", "Calm"]
+        .Manner => ["As written", "Soft", "Wild", "Calm"]
         .Length => ["Short", "Medium", "Long"]
         .First => ["Never", "4 min", "8 min", "15 min", "30 min"]
         .Hour => ["Real time", "Day", "Evening", "Night"]

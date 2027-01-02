@@ -17,6 +17,6 @@ Run `blood check` and `blood test` after edits (both auto-sync disk).
 - `app/agents.blood` adds Femme to other agents. Try it with `HOME` set to an empty folder, never with the real one.
 - `core/update.blood` looks for a newer release and draws the popup; `app/update.blood` and `phone/java/.../Updater.java` put it in place. Try it with a package and `FEMME_RELEASES`, never with a real release.
 - `linux/build.sh` makes the AppImage and the tar.gz. Their version, and that of the Android app, is the newest heading of `CHANGELOG.md`. They must not contain the model or its `music.wav`, and neither must an APK that others get (`phone/build.sh` without a model folder). A library added to `linux/spare.txt` needs its package next to it, for the license.
-- How Femme behaves and when she makes which face is `core/persona.blood`; it is copied to `persona.md` on the first start.
+- How Femme behaves and when she makes which face is `core/persona.blood`; it is copied to `persona.md` on the first start. Other characters bring their own; what the code says to the AI about a character comes from `Role`, never from a name in the code. See `docs/characters.md`.
 - `.github/workflows/build.yml` builds everything; a tag `v*` also releases it, so never push one without being asked.
 - `docs/architecture.md` says where things are, `docs/release.md` how to release. Keep `docs` and the newest section of `CHANGELOG.md` in step with what changes for the person.

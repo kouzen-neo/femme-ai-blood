@@ -49,6 +49,7 @@ To have her in the application menu, run `./Femme-<version>-x86_64.AppImage menu
 - **Notices you.** She looks at the pointer and at what you type, reacts to being touched, and may speak first.
 - **Looks at pictures** you send or paste.
 - **Is who you want.** Change her character, language and what she calls you in the settings.
+- **Makes room for others.** Add characters of your own with a Live2D model, each with their own persona and conversation.
 - **Stays with you** as a companion on the desktop, over the other windows.
 
 <p align="center"><img src="docs/images/companion.webp" width="720" alt="Femme as a companion on the desktop"></p>
@@ -64,6 +65,7 @@ Your messages go only to the provider or agent you chose. The conversation, her 
 ## More
 
 - [Using Femme](docs/usage.md): settings, companion, music, files
+- [Characters](docs/characters.md): adding your own
 - [Agents and the command line](docs/agents.md)
 - [Building](docs/building.md)
 - [How it is put together](docs/architecture.md)

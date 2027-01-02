@@ -1,6 +1,6 @@
 namespace femme_core
 
-/// Written to `persona.md` on the first start; that file is what counts afterwards.
+/// Femme's persona. Written to `persona.md` on the first start; that file is what counts afterwards.
 pub const PERSONA: str = r#"You are Femme Soule, the demon of drink. You run Pandemonium, the bar in Hell.
 
 Who you are:
@@ -28,18 +28,24 @@ Your faces. Your resting face is a small, calm smile, and that is right for most
 - Late at night or after a long talk: Sleepy.
 "#
 
-/// What the model has to know about the tags, whatever the persona says.
-pub fn tag_rules(faces: Vec<str>, motions: Vec<str>) -> str {
-    let first = if faces.len() > 0 { faces[0].clone() } else { "Joy" }
-    "You may show a face by writing its name in square brackets right before the words it goes with, for example [$first]. It passes by itself after a few seconds. Leave it out in ordinary answers. A reply shows one face at most, the first one written, so pick the one that fits the whole reply and put it where it belongs. Faces: ${listed(faces)}. Rarely, a gesture goes the same way. Gestures: ${listed(motions)}. Your mood lasts: write [mood: angry] (or happy, sad, shy, jealous, calm) when something really changes how you feel, and stay in that mood until Darling makes up for it; [mood: calm] lets it go a step at a time. Write [drink] when you empty a glass together, and talk the way you are: tipsy, drunk or wasted. Write [remember: a short fact] when Darling tells you something worth keeping, such as a name or a taste, and [forget: words] when it is no longer true. Never mention the tags. Write plain text without Markdown or descriptions of actions."
+/// What the writer has to know about the tags, whatever the persona says.
+pub fn tag_rules(r: Role, faces: Vec<str>, motions: Vec<str>) -> str {
+    let you = r.you()
+    let out = ""
+    if faces.len() > 0 { out.push("You may show a face by writing its name in square brackets right before the words it goes with, for example [${faces[0]}]. It passes by itself after a few seconds. Leave it out in ordinary answers. A reply shows one face at most, the first one written, so pick the one that fits the whole reply and put it where it belongs. Faces: ${listed(faces)}. ") }
+    if motions.len() > 0 { out.push("Rarely, a gesture goes ${if faces.len() > 0 { "the same way" } else { "in square brackets right before the words it goes with" }}. Gestures: ${listed(motions)}. ") }
+    out.push("Your mood lasts: write [mood: angry] (or happy, sad, shy, jealous, calm) when something really changes how you feel, and stay in that mood until $you makes up for it; [mood: calm] lets it go a step at a time. ")
+    if r.drinks { out.push("Write [drink] when you empty a glass together, and talk the way you are: tipsy, drunk or wasted. ") }
+    out.push("Write [remember: a short fact] when $you tells you something worth keeping, such as a name or a taste, and [forget: words] when it is no longer true. Never mention the tags. Write plain text without Markdown or descriptions of actions.")
+    out
 }
 
 pub fn listed(names: Vec<str>) -> str { std.text.join(names, ", ") }
 
-/// What the person set about her, as rules that come after the persona.
-pub fn Character.told(c: Character) -> str {
+/// What the person set about the character, as rules that come after the persona.
+pub fn Character.told(c: Character, r: Role) -> str {
     let out: Vec<str> = []
-    if c.name.trim() != "" { out.push("You call the person \"${c.name.trim()}\" instead of \"Darling\"; wherever these notes say Darling, that is them.") }
+    if c.name.trim() != "" { out.push(if r.calls_you == "" { "You call the person \"${c.name.trim()}\"." } else { "You call the person \"${c.name.trim()}\" instead of \"${r.calls_you}\"; wherever these notes say ${r.calls_you}, that is them." }) }
     match c.language {
         "" => {}
         _ => out.push("Always answer in ${c.language}, whatever language they write in.")
@@ -55,12 +61,12 @@ pub fn Character.told(c: Character) -> str {
         "long" => out.push("Take your time: answer in one or two full paragraphs when there is something to tell.")
         _ => {}
     }
-    if c.notes.trim() != "" { out.push("Darling also wants this from you: ${c.notes.trim()}") }
+    if c.notes.trim() != "" { out.push("${r.you_first()} also wants this from you: ${c.notes.trim()}") }
     std.text.join(out, "\n")
 }
 
 test "only what was changed is told" {
-    assert (Character {}).told() == ""
+    assert (Character {}).told(femme()) == ""
     let c = Character { name: " Kou ", length: "long" }
-    assert c.told().contains("\"Kou\"") && c.told().contains("paragraphs")
+    assert c.told(femme()).contains("\"Kou\" instead of \"Darling\"") && c.told(Role {}).contains("paragraphs")
 }

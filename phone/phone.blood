@@ -11,6 +11,9 @@ const ARRIVED: i32 = 4
 const BROKE_OFF: i32 = 5
 const NOT_INSTALLED: i32 = 6
 const NOT_WANTED: i32 = 7
+/// A file with a character was chosen and lies in `ARRIVING`, or none was.
+const CAME: i32 = 8
+const ARRIVING: str = "arriving"
 const PICKED: str = "picked.jpg"
 const COPIED: str = "copied.txt"
 /// What to download for an update, and the download.
@@ -46,7 +49,7 @@ pub fn Phone.new(move line: Line) -> Phone needs { vulkan.Driver, std.sys.Env, s
     }
     match move opened {
         .Ok(scene) => scenes.push(move scene)
-        .Err(e) => state.log.push(femme_core.Line { who: .Femme, text: e.text.clone() })
+        .Err(e) => state.log.push(femme_core.Line { who: .Her, text: e.text.clone() })
     }
     Phone { surface: ui.android.Surface.new<femme_core.Msg>(1024, .Dark), state: move state, scenes: move scenes, line: move line }
 }
@@ -82,6 +85,7 @@ pub fn Phone.event(mut p: Phone, handle: u64, ev: ui.engine.HostEvent, data: [u8
         ui.android.EV_PINCH => p.pinch(ev, data)
         ui.android.EV_EXTERNAL => match ev.a {
             CHOSEN => p.take_picture()
+            CAME => p.take_character()
             OUT_OF_SIGHT | IN_SIGHT => p.sleep(ev.a == OUT_OF_SIGHT)
             ARRIVED => p.state.update.take(.Installing)
             BROKE_OFF => p.state.update.take(.Broken { text: "The download broke off. Update goes on from there." })
@@ -155,11 +159,22 @@ priv fn Phone.take_picture(mut p: Phone) needs { std.sys.Env, std.sys.Fs } {
     p.surface.inner.window.invalidate()
 }
 
+/// Brings in the character that the activity has put down.
+priv fn Phone.take_character(mut p: Phone) needs { std.sys.Env, std.sys.Fs } {
+    let dir = own_file(ARRIVING)
+    let there = (try std.sys.Fs.list(dir)).ok() ?? []
+    let part: femme_core.Part = if there.len() > 0 { femme_core.adopted(femme_core.files(), "$dir/${there[0].name}") } else { .NotAdopted { text: "" } }
+    std.sys.Fs.remove_tree(dir) ?? ()
+    std.sync.Shared.with(p.line.wires) { w => { let _ = w.parts.try_send(part.clone()) } }
+    p.surface.inner.window.invalidate()
+}
+
 /// Sends the activity for what only it can do.
 priv fn Phone.run_errands(mut p: Phone) needs { std.sys.Env, std.sys.Fs } {
     for errand in p.state.errands {
         let what = match errand {
             .Picture => PICK
+            .Adopt => ADOPT
             .Copy { text } => {
                 if (try std.sys.Fs.write(own_file(COPIED), std.bytes.of_str(text))) is .Err(_) { continue }
                 COPY
@@ -183,7 +198,7 @@ priv fn Phone.run_errands(mut p: Phone) needs { std.sys.Env, std.sys.Fs } {
 priv fn Phone.sleep(mut p: Phone, asleep: bool) {
     p.asleep = asleep
     for i in 0..p.scenes.len() { p.scenes[i].playing = 0 }
-    if asleep { std.sync.Shared.with(p.line.wires) { w => { let _ = w.music.try_send(0) } } }
+    if asleep { std.sync.Shared.with(p.line.wires) { w => { let _ = w.music.try_send(femme_core.Tune { loud: 0, model: "" }) } } }
 }
 
 /// Keeps Android's own text field in step with the one in focus.
@@ -249,7 +264,7 @@ priv fn Phone.tick(mut p: Phone, handle: u64) -> bool needs { vulkan.Driver, ui.
     if p.state.unhung() is .Some(t) { p.state.hung(ui.ImageId { raw: ui.WindowHost.image(handle, 0, t.rgba, t.w.to_u64(), t.h.to_u64()).to_u32() }) }
     if trouble != "" {
         while move (try p.scenes.pop()) is .Ok(scene) { scene.close(mut p.state) }
-        p.state.log.push(femme_core.Line { who: .Femme, text: move trouble })
+        p.state.log.push(femme_core.Line { who: .Her, text: move trouble })
         p.surface.inner.window.invalidate()
     }
     femme_core.fit_text(mut p.state) { t, size => ui.WindowHost.measure_text(handle, t, size, 0, "") }

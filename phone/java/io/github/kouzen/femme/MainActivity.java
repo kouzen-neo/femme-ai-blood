@@ -6,12 +6,14 @@ import android.content.ClipData;
 import android.content.ClipboardManager;
 import android.content.Intent;
 import android.content.res.AssetManager;
+import android.database.Cursor;
 import android.graphics.Bitmap;
 import android.graphics.ImageDecoder;
 import android.net.Uri;
 import android.os.Build;
 import android.os.Bundle;
 import android.provider.MediaStore;
+import android.provider.OpenableColumns;
 import android.system.ErrnoException;
 import android.system.Os;
 import java.io.File;
@@ -31,8 +33,8 @@ public final class MainActivity extends Activity {
     private static native void play(long line);
     private static native int errand(long line); // waits for the next one
 
-    private static final int OUT_OF_SIGHT = 1, IN_SIGHT = 2, CHOSEN = 3;
-    private static final int PICK = 1, COPY = 2, UPDATE = 3, STOP_UPDATE = 4, SIDE = 1600;
+    private static final int OUT_OF_SIGHT = 1, IN_SIGHT = 2, CHOSEN = 3, CAME = 8;
+    private static final int PICK = 1, COPY = 2, UPDATE = 3, STOP_UPDATE = 4, ADOPT = 5, SIDE = 1600;
     private static boolean loaded;
     private BloodView view; // none until there is a model
     private FirstStart first;
@@ -102,6 +104,7 @@ public final class MainActivity extends Activity {
             runOnUiThread(() -> {
                 switch (errand) {
                     case PICK: pick(); break;
+                    case ADOPT: pickCharacter(); break;
                     case COPY: copyText(); break;
                     case UPDATE: updater.start(); break;
                     case STOP_UPDATE: updater.stop(); break;
@@ -120,8 +123,46 @@ public final class MainActivity extends Activity {
         }
     }
 
+    private void pickCharacter() {
+        try {
+            // not every app gives a zip its kind, and the library looks at the name itself
+            startActivityForResult(new Intent(Intent.ACTION_OPEN_DOCUMENT).addCategory(Intent.CATEGORY_OPENABLE).setType("*/*"), ADOPT);
+        } catch (ActivityNotFoundException e) {
+            view.postEvent(CAME, null);
+        }
+    }
+
+    /** Puts the chosen file where the library looks for it, under its own name. */
+    private void bring(Uri from) {
+        File folder = new File(getFilesDir(), "arriving");
+        String name = "character";
+        try (Cursor about = getContentResolver().query(from, new String[] {OpenableColumns.DISPLAY_NAME}, null, null, null)) {
+            if (about != null && about.moveToFirst() && !about.isNull(0)) name = about.getString(0);
+        } catch (RuntimeException e) {
+            android.util.Log.w("femme", "no name", e);
+        }
+        File to = new File(folder, name.replace('/', '_').replace('\\', '_'));
+        folder.mkdirs();
+        try (InputStream in = getContentResolver().openInputStream(from); OutputStream out = new FileOutputStream(to)) {
+            if (in == null) throw new IOException("nothing to read");
+            byte[] part = new byte[1 << 16];
+            for (int n; (n = in.read(part)) > 0; ) out.write(part, 0, n);
+        } catch (IOException | RuntimeException e) {
+            android.util.Log.w("femme", "no character", e);
+            to.delete();
+        }
+    }
+
     @Override protected void onActivityResult(int request, int result, Intent data) {
         super.onActivityResult(request, result, data);
+        if (request == ADOPT) {
+            Uri chosen = result == RESULT_OK && data != null ? data.getData() : null;
+            new Thread(() -> {
+                if (chosen != null) bring(chosen);
+                view.postEvent(CAME, null);
+            }, "character").start();
+            return;
+        }
         if (request != PICK || result != RESULT_OK || data == null || data.getData() == null) return;
         Uri from = data.getData();
         new Thread(() -> {

@@ -118,6 +118,15 @@ Lock {
       path: "pkg/motion"
     }
     LockedDep {
+      name: "sample"
+      url: "https://github.com/kouzen-neo/live2d-blood.git"
+      version: "0.1.0"
+      commit: "d96edf57a3f0c29fd4dcb2dc94276fcc918de547"
+      hash: "blake3:d187f6186759345b30968761a36344d61c54176b8f08b5c0361e0a572bcc6923"
+      path: "sample"
+      deps: ["image"]
+    }
+    LockedDep {
       name: "schedule"
       url: "https://github.com/anomalyco/blood.git"
       version: "0.1.0"
@@ -249,6 +258,15 @@ Lock {
       hash: "blake3:2345d6b2368549dc85c770928de393137d45714ee5cc7037442c5beb513524e8"
       path: "vulkan"
       allow_ffi: true
+    }
+    LockedDep {
+      name: "zip"
+      url: "https://github.com/anomalyco/blood.git"
+      version: "0.1.0"
+      ref: "refs/tags/v0.0.28"
+      commit: "c3b7430d145ebedb7248e0b92a86780d14c8c211"
+      hash: "blake3:64d42358a22ace51485ad7600cbffc929f3d185be9307c1bd0fd4d7ec02cc311"
+      path: "pkg/zip"
     }
   ]
 }

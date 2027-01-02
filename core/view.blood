@@ -151,7 +151,7 @@ priv fn bubble(s: State, i: u64, mut v: ui.View<Msg>) {
     let last = i + 1 == s.log.len()
     v.col_ix(i, ui.Box { w: .Fill, h: .Hug, gap: 4.0, style: v.style(arriving()) }) { mut v =>
         let name = v.style(ui.Style { font: ui.Font.sized(13.0, ui.FACE_MEDIUM), color: .Some(ink(MUTED)) })
-        v.text("who", match s.log[i].who { .You => "You", .Femme => "Femme" }, name)
+        v.text("who", match s.log[i].who { .You => "You", .Her => s.role.name.clone() }, name)
         v.col("text", ui.Box { w: .Fill, h: .Hug, gap: 4.0 }) { mut v =>
             if s.log[i].thumb.w > 0 { v.image("photo", s.log[i].thumb.size(PICTURE), s.log[i].thumb.image) }
             else if s.log[i].picture != "" { v.text("photo", "Picture", name) }
@@ -161,7 +161,7 @@ priv fn bubble(s: State, i: u64, mut v: ui.View<Msg>) {
             }
         }
         v.on_click(.Pick { line: i })
-        let newest = last && s.log[i].who is .Femme && !s.answering
+        let newest = last && s.log[i].who is .Her && !s.answering
         if (newest || s.picked == .Some(i)) && s.log[i].text != "" {
             v.row("tools", ui.Box { w: .Fill, h: .Hug, gap: 14.0, style: v.style(ui.Style { fade_enter: true }) }) { mut v =>
                 let word = v.style(ui.Style { bg: .Some(ui.Color.clear()), hover_bg: .Some(ui.Color.clear()), font: ui.Font.sized(13.0, ui.FACE_REGULAR), color: .Some(ink(MUTED)), hover_color: .Some(ink(TEXT)), pad: ui.Insets.xy(0.0, 6.0) })
@@ -190,7 +190,7 @@ test "the message field and the conversation are where the code looks for them" 
     assert w.slab.v.decl.find(form_id(.Ai, "key")) is .Some(_)
 }
 
-priv fn says_more(mut s: State, n: u64) { for _ in 0..n { s.log.push(Line { who: .Femme, text: "Hello", raw: "Hello", lines: ["Hello"] }) } }
+priv fn says_more(mut s: State, n: u64) { for _ in 0..n { s.log.push(Line { who: .Her, text: "Hello", raw: "Hello", lines: ["Hello"] }) } }
 
 test "the conversation glides to a new line and leaves someone who reads above alone" {
     let s = State { w: 400.0, h: 800.0 }

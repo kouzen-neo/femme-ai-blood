@@ -1,4 +1,4 @@
-/// Where a click lands on Femme and what she makes of it.
+/// Where a click lands on the character and what she makes of it.
 namespace femme_core
 
 @derive(Copy, Eq)
@@ -20,15 +20,36 @@ priv fn spot_of(mesh: str) -> Option<Spot> {
     .None
 }
 
-/// What of her is at a point in model units.
-pub fn spot_at(rig: live2d.Rig, x: f32, y: f32) -> Option<Spot> {
+/// The same for models that name their parts by what they are.
+priv fn spot_named(mesh: str) -> Option<Spot> {
+    let m = mesh.lower()
+    if m.starts_with("artmesh") { return .None }
+    if has(m, ["horn"]) { return .Some(.Horn) }
+    if m == "ear" || m.starts_with("ear_") || m.contains("_ear") { return .Some(.Ear) }
+    if has(m, ["hair", "hood", "hat", "head"]) { return .Some(.Head) }
+    if has(m, ["face", "nose", "eye", "iris", "lash", "crease", "brow", "mouth", "lip", "cheek"]) { return .Some(.Face) }
+    if has(m, ["tail"]) { return .Some(.Tail) }
+    .Some(.Body)
+}
+
+/// Where the face of a model is, in model units.
+@derive(Copy)
+pub struct Head { x: f32, y: f32, top: f32 }
+
+/// What of her is at a point in model units. Parts without a telling name go by where the face is.
+pub fn spot_at(rig: live2d.Rig, head: Head, x: f32, y: f32) -> Option<Spot> {
     let found: Option<Spot> = .None
+    let hit = false
     for m in rig.meshes_at(x, y) {
-        let s = spot_of(rig.moc.mesh_id[m]) ?? continue
+        hit = true
+        let s = spot_of(rig.moc.mesh_id[m]) ?? spot_named(rig.moc.mesh_id[m]) ?? continue
         if found is .Some(f) && rank(f) <= rank(s) { continue }
         found = .Some(s)
     }
-    found
+    if found is .Some(_) || !hit { return found }
+    let up = (y - head.y) / std.f32.max(head.top - head.y, 0.001)
+    let aside = std.f32.abs(x - head.x) / std.f32.max(head.top - head.y, 0.001)
+    .Some(if up < -0.6 || aside > 1.2 { .Body } else if up > 0.35 || aside > 0.6 { .Head } else { .Face })
 }
 
 /// The fringe lies over the face, so the face only counts below it.
@@ -36,33 +57,38 @@ priv fn rank(s: Spot) -> u32 {
     match s { .Horn => 0, .Ear => 1, .Head => 2, .Face => 3, .Tail => 4, .Body => 5 }
 }
 
-/// Her face for a touch; `again` counts the touches just before. Also moves her mood.
-pub fn react(mut h: Heart, spot: Spot, again: u32) -> Option<str> {
+priv fn first(names: Vec<str>) -> str { if names.len() > 0 { names[0].clone() } else { "" } }
+
+priv fn last(names: Vec<str>) -> str { if names.len() > 0 { names[names.len() - 1].clone() } else { "" } }
+
+/// Her face for a touch, out of `f`; `again` counts the touches just before. Also moves her mood. Empty when she has none
+/// for it, and `.None` when she doesn't mind.
+pub fn react(mut h: Heart, f: Faces, spot: Spot, again: u32) -> Option<str> {
     if spot is .Body { return .None }
     let cross = h.feeling is .Angry && h.strength > 0.3
     if again >= 4 && !(spot is .Head) {
         h.nudge(.Angry, 0.5)
-        return .Some("Glare")
+        return .Some(first(f.angry))
     }
     match spot {
         .Head => {
             h.nudge(.Happy, 0.12)
-            .Some(if cross { "Doubt" } else if h.feeling is .Sad { "Teary" } else { "Joy" })
+            .Some(first(if cross { f.unsure } else if h.feeling is .Sad { f.sad } else { f.happy }))
         }
         _ if cross => {
             h.nudge(.Angry, 0.2)
-            .Some("Glare")
+            .Some(first(f.angry))
         }
         .Face => {
             h.nudge(.Shy, 0.4)
-            .Some(if again == 0 { "Bashful" } else { "Flustered" })
+            .Some(if again == 0 { first(f.shy) } else { last(f.shy) })
         }
         .Ear => {
             h.nudge(.Shy, 0.4)
-            .Some("Flustered")
+            .Some(last(f.shy))
         }
-        .Horn => .Some("Doubt")
-        .Tail => .Some("Shock")
+        .Horn => .Some(first(f.unsure))
+        .Tail => .Some(first(f.surprised))
         .Body => .None
     }
 }
@@ -80,9 +106,15 @@ pub fn told(spot: Spot) -> str {
 
 test "poking too often makes her cross" {
     let h = Heart {}
-    assert react(mut h, .Face, 0) == .Some("Bashful")
-    assert react(mut h, .Face, 4) == .Some("Glare")
+    let f = femme().faces
+    assert react(mut h, f, .Face, 0) == .Some("Bashful")
+    assert react(mut h, f, .Face, 4) == .Some("Glare")
     assert h.feeling is .Angry
-    assert react(mut h, .Head, 0) == .Some("Doubt")
-    assert react(mut h, .Body, 0) == .None
+    assert react(mut h, f, .Head, 0) == .Some("Doubt")
+    assert react(mut h, f, .Body, 0) == .None
+}
+
+test "parts are known by their names" {
+    for (name, spot) in [("hair_front", Spot.Head), ("hood", .Head), ("iris_L", .Face), ("ear_R", .Ear), ("body", .Body), ("heart", .Body)] { assert spot_named(name) == .Some(spot) }
+    assert spot_named("ArtMesh12") is .None
 }

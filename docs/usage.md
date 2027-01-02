@@ -4,7 +4,7 @@
 
 - **AI**: Gemini, Anthropic or OpenAI compatible. Gemini and Anthropic need an **API key** and a **Model**. Any other server with the OpenAI chat API also needs its **Address**, such as `https://api.example.com/v1`. Each provider keeps its own. **Get models** lists what the server has and **Test** asks it for a word. The key can also come from `FEMME_API_KEY`, which is never saved. Here is also how many messages she reads each time, and whether older ones are kept as a summary; that takes one more request for about every 20 messages.
 - **Agents**: adds Femme to Claude Code, OpenCode, Codex or Antigravity, so that they can speak as her. See [Agents](agents.md).
-- **Femme**: what she calls you, more about her in your words, her character, language, length of answers, and after how much silence she speaks first.
+- **Character**: who is in the window, and **Add a character** for others; see [Characters](characters.md). Below is what the chosen one calls you, more about them in your words, their temper, language, length of answers, and after how much silence she speaks first. Each character keeps their own.
 - **Display**: text size, background, time of day in the bar, frames per second, picture quality, and whether she opens as a window or as a companion. Here is also whether she looks for updates at each start, and **Check now**.
 - **Sound**: the music and how loud it is.
 - **Memory**: her mood, the conversation and what she remembers about you. Clearing the conversation keeps what she remembers.
@@ -57,5 +57,7 @@ It needs `curl` on Linux and a folder that you can write to. **Later** asks agai
 | `~/.local/share/femme/history.json` | the conversation |
 | `~/.local/share/femme/heart.json` | her mood, how drunk and how close she is, what she remembers |
 | `~/.local/share/femme/pictures` | pictures, as long as the conversation shows them |
+| `~/.local/share/femme/characters` | the other characters, a folder for each |
+| `~/.local/share/femme/chats` | the same as above for each of them: conversation, mood, pictures |
 
 To use a model of your own folder, put the path of `Femme.model3.json` in `femme` in `settings.json`, or empty it to be asked again.

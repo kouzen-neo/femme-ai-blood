@@ -1,6 +1,9 @@
 /// The bar music: a file next to the model, or a quiet loop made here.
 namespace femme_core
 
+/// What the musician is told: how loud to play, in percent, and for whom. `model` is the file of the character's model.
+pub struct Tune { loud: u32, model: str }
+
 /// Samples a second of the loop made here, which has one channel.
 const RATE: f32 = 24000.0
 /// Seconds of a beat.

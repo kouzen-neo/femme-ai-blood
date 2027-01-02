@@ -6,17 +6,17 @@ femme say TEXT [--expr NAME] [--motion NAME]
 femme expr NAME                          change the face; "neutral" clears it
 femme motion NAME
 femme view full|close
-femme wait [SECONDS]                     print the next message written to Femme
+femme wait [SECONDS]                     print the next message written in the window
 femme history [COUNT]
-femme remember TEXT                      add something to what Femme knows about you
+femme remember TEXT                      add something to what the character knows about you
 femme forget WORDS                       drop every memory with these words
-femme state                              list faces and motions, and how Femme behaves
+femme state                              list faces and motions, and who is in the window
 femme mcp                                the same for agents, over MCP on stdin and stdout"#
 
 pub fn main() -> u8 needs { std.sys.Env, std.sys.Fs, std.sys.Stdio } {
     let args = std.os.args()
     let f = femme_core.files()
-    if args.len() > 0 && !args[0].ends_with(".model3.json") {
+    if args.len() > 0 && !femme_core.brings_character(args[0]) {
         return provide { std.sys.Net.Live, std.sys.Unix.Live } {
             match args[0] {
                 "mcp" => serve_mcp(f.door)
@@ -45,11 +45,16 @@ pub fn main() -> u8 needs { std.sys.Env, std.sys.Fs, std.sys.Stdio } {
 
 priv fn open_window(f: femme_core.Places.Files, given: str) needs { std.sys.Env, std.sys.Fs, std.sys.Clock, std.sys.Net, std.sys.Unix, std.sys.Process, std.tasks.Tasks, http.Client, Layer, Wire, ui.WindowHost, vulkan.Driver } fails { live2d_load.Problem } {
     let settings = femme_core.read_settings(f)?
-    if given != "" { settings.femme = given.clone() }
+    if given != "" {
+        settings.become("")
+        settings.femme = given.clone()
+    }
     let server = choose_desktop()
     defer if server is .Some(x) { x.close() }
-    if settings.femme == "" {
-        settings.femme = ask_model() ?? return
+    if settings.femme == "" && settings.who == "" {
+        let found = ask_model() ?? return
+        // Femme's own model stays where it is, others are brought in
+        if found.ends_with("/Femme.model3.json") || found == "Femme.model3.json" { settings.femme = found.clone() } else { settings.become(femme_core.adopt(f, found)?.id) }
         let _ = femme_core.write_settings(f, settings)
     }
     let jobs = std.sync.Channel.unbounded<femme_core.Job>()
@@ -58,14 +63,14 @@ priv fn open_window(f: femme_core.Places.Files, given: str) needs { std.sys.Env,
     defer std.sync.Channel.release(move parts)
     let errands = std.sync.Channel.unbounded<femme_core.Errand>()
     defer std.sync.Channel.release(move errands)
-    let music = std.sync.Channel.unbounded<u32>()
+    let music = std.sync.Channel.unbounded<femme_core.Tune>()
     defer std.sync.Channel.release(move music)
     let place = here()
     let mine = this_copy()
     scope {
         let worker = fork { femme_core.work(jobs, parts) }
-        let band = fork { play_music(music, settings.femme) }
-        let fetcher = fork { fetch(errands, parts, place, mine) }
+        let band = fork { play_music(music) }
+        let fetcher = fork { fetch(errands, parts, place, mine, f) }
         let shown = try show(settings, f, jobs, parts, errands, music, server)
         std.sync.Channel.close(errands)
         std.sync.Channel.close(jobs)

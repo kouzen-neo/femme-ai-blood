@@ -27,6 +27,7 @@ Other threads do what may take long: the chat (`core/talk.blood`), the music (`a
 | --- | --- |
 | who she is, when she makes which face | `core/persona.blood` |
 | how the tags in an answer are read, such as `[Joy]` or `[mood: angry]` | `core/speech.blood`, `core/talk.blood` |
+| the other characters: their files, adding, removing | `core/cast.blood`, `core/role.blood` |
 | moods, drinks, memory | `core/heart.blood` |
 | the settings | `core/settings.blood` (kept), `core/form.blood` (shown) |
 | setting up other agents | `core/agents.blood`, `app/agents.blood` |

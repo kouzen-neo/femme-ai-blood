@@ -143,7 +143,7 @@ priv fn is_text(text: str) -> bool {
 }
 
 /// Shows the window until it closes. `jobs` go to the chat server, `errands` fetch pictures, `parts` come back.
-pub fn show(settings: femme_core.Settings, f: femme_core.Places.Files, jobs: std.sync.Channel<femme_core.Job>, parts: std.sync.Channel<femme_core.Part>, errands: std.sync.Channel<femme_core.Errand>, music: std.sync.Channel<u32>, given: Option<Server>) needs { Layer, Wire, ui.WindowHost, vulkan.Driver, std.sys.Env, std.sys.Fs, std.sys.Clock, std.sys.Net, std.sys.Unix } fails { live2d_load.Problem } {
+pub fn show(settings: femme_core.Settings, f: femme_core.Places.Files, jobs: std.sync.Channel<femme_core.Job>, parts: std.sync.Channel<femme_core.Part>, errands: std.sync.Channel<femme_core.Errand>, music: std.sync.Channel<femme_core.Tune>, given: Option<Server>) needs { Layer, Wire, ui.WindowHost, vulkan.Driver, std.sys.Env, std.sys.Fs, std.sys.Clock, std.sys.Net, std.sys.Unix } fails { live2d_load.Problem } {
     let d = Desk { s: femme_core.State {}, turn: 0 }
     let x = given ?? Server.none()
     if given is .Some(_) {
@@ -184,7 +184,7 @@ pub fn show(settings: femme_core.Settings, f: femme_core.Places.Files, jobs: std
                         .Some(text) if is_text(text) => pasted = text.replace("\n", " ")
                         _ => { let _ = errands.try_send(.Paste) }
                     }
-                    .Picture => { let _ = errands.try_send(.Picture) }
+                    .Picture | .Adopt => { let _ = errands.try_send(errand.clone()) }
                     .Agent { .. } | .Update { .. } | .StopUpdate | .Restart => { let _ = errands.try_send(errand.clone()) }
                 }
             }

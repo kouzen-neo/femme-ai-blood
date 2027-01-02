@@ -1,0 +1,269 @@
+/// The characters on this computer: their folders, and how a new one gets in.
+namespace femme_core
+
+const ROLE_FILE: str = "character.json"
+const PERSONA_FILE: str = "persona.md"
+/// The most a character may bring along.
+const MOST_FILES: u64 = 2000
+const MOST_BYTES: u64 = 400_000_000
+/// Everything else stays outside.
+const KINDS: [str; 9] = [".moc3", ".json", ".png", ".webp", ".jpg", ".jpeg", ".wav", ".md", ".txt"]
+
+priv fn stop(text: str) -> live2d_load.Problem { live2d_load.Problem { text: text.clone() } }
+
+/// Whether a file can bring a character: a model of its own, or a zip with everything.
+pub fn brings_character(path: str) -> bool {
+    let p = path.lower()
+    p.ends_with(".zip") || p.ends_with(".model3.json")
+}
+
+priv fn is_model(path: str) -> bool { path.lower().ends_with(".model3.json") }
+
+/// The files of one character. Femme's stay where they always were.
+pub fn Places.Files.of(f: Places.Files, who: str) -> Places.Files {
+    if who == "" { return f.clone() }
+    let (home, chat) = ("${f.characters}/$who", "${f.chats}/$who")
+    Places.Files { persona: "$home/$PERSONA_FILE", history: "$chat/history.json", camera: "$chat/view.json", kept: "$chat/heart.json", pictures: "$chat/pictures", ..f.clone() }
+}
+
+/// An id is the name of a folder, so it can't lead anywhere else.
+priv fn is_id(id: str) -> bool {
+    if id == "" || id.len() > 60 { return false }
+    for b in std.bytes.of_str(id) { if !((b >= 97 && b <= 122) || (b >= 48 && b <= 57) || b == 45) { return false } }
+    true
+}
+
+pub fn read_role(f: Places.Files, who: str) -> Role needs { std.sys.Fs } fails { live2d_load.Problem } {
+    if who == "" { return femme() }
+    if !is_id(who) { fail stop("there is no character $who") }
+    let path = "${f.characters}/$who/$ROLE_FILE"
+    let text = std.sys.Fs.read_text(path) catch { _ => fail stop("$path can't be read") }
+    let r = std.json.decode<Role>(text) catch { e => fail stop("$path: ${e.format()}") }
+    if !is_inside(r.model) || !is_model(r.model) { fail stop("$path: the model has to be a .model3.json file in this folder") }
+    r
+}
+
+/// Where the model of a character is.
+pub fn model_of(s: Settings, f: Places.Files, role: Role) -> str { if s.who == "" { s.femme.clone() } else { "${f.characters}/${s.who}/${role.model}" } }
+
+/// Femme and everyone who was added.
+pub fn cast_list(f: Places.Files) -> Vec<Known> needs { std.sys.Fs } {
+    let out = [Known { id: "", name: femme().name, calls_you: femme().calls_you }]
+    for e in (try std.sys.Fs.list(f.characters)).ok() ?? [] {
+        if (try read_role(f, e.name)) is .Ok(r) { out.push(Known { id: e.name.clone(), name: if r.name.trim() == "" { e.name.clone() } else { r.name.clone() }, calls_you: r.calls_you.clone() }) }
+    }
+    out
+}
+
+priv struct Brought { path: str, bytes: Vec<u8> }
+
+/// A path that stays in its folder.
+priv fn is_inside(path: str) -> bool {
+    if path == "" || path.starts_with("/") || path.contains("\\") || path.contains(":") { return false }
+    for part in path.split("/") { if part == "" || part == "." || part == ".." { return false } }
+    true
+}
+
+priv fn is_wanted(path: str) -> bool {
+    if !is_inside(path) { return false }
+    for part in path.split("/") { if part.starts_with(".") || part.starts_with("__") { return false } }
+    for k in KINDS { if path.lower().ends_with(k) { return true } }
+    false
+}
+
+priv fn take_folder(dir: str, under: str, deep: u32, mut all: Vec<Brought>, mut room: u64) needs { std.sys.Fs } fails { live2d_load.Problem } {
+    for e in std.sys.Fs.list(dir) catch { _ => fail stop("$dir can't be read") } {
+        let path = "$under${e.name}"
+        if e.kind is .Dir {
+            if deep > 0 && !e.name.starts_with(".") { take_folder("$dir/${e.name}", "$path/", deep - 1, mut all, mut room)? }
+        } else if e.kind is .File && is_wanted(path) {
+            all.push(Brought { path: move path, bytes: take_file("$dir/${e.name}", mut room)? })
+            if all.len() > MOST_FILES { fail stop("There are too many files next to the model.") }
+        }
+    }
+}
+
+priv fn take_file(path: str, mut room: u64) -> Vec<u8> needs { std.sys.Fs } fails { live2d_load.Problem } {
+    let size = (std.sys.Fs.lstat(path) catch { _ => fail stop("$path can't be read") }).len
+    if size > room { fail stop("The character is too large.") }
+    room -= size
+    std.sys.Fs.read(path) catch { _ => fail stop("$path can't be read") }
+}
+
+priv fn take_zip(path: str, mut room: u64) -> Vec<Brought> needs { std.sys.Fs } fails { live2d_load.Problem } {
+    let options = zip.Options { max_entries: MOST_FILES * 2, max_archive_bytes: MOST_BYTES, max_entry_bytes: MOST_BYTES, max_inflated_bytes: MOST_BYTES, max_inflate_bytes: MOST_BYTES }
+    let packed = zip.Archive.from_bytes_with(take_file(path, mut room)?, options) catch { _ => fail stop("This zip file can't be opened.") }
+    let all: Vec<Brought> = []
+    let entries = packed.entries()
+    for i in 0..entries.len() {
+        if !is_wanted(entries[i].path) { continue }
+        all.push(Brought { path: entries[i].path.clone(), bytes: packed.bytes_at(i, options) catch { _ => fail stop("This zip file is damaged.") } })
+    }
+    all
+}
+
+priv fn folder_of(path: str) -> str { if (try path.rfind("/")) is .Ok(at) { path[..at + 1].clone() } else { "" } }
+
+/// The model that lies highest.
+priv fn pick_model(all: Vec<Brought>) -> Option<str> {
+    let best: Option<str> = .None
+    let least: u64 = 0
+    for b in all {
+        if !is_model(b.path) { continue }
+        let depth = std.text.split(b.path, "/").len()
+        if best is .Some(_) && depth >= least { continue }
+        least = depth
+        best = .Some(b.path.clone())
+    }
+    best
+}
+
+/// "my_girl.zip" is called "My girl".
+priv fn name_from(path: str) -> str {
+    let file = path[folder_of(path).len()..].clone()
+    for end in [".model3.json", ".zip"] { if file.lower().ends_with(end) { file = file[..file.len() - end.len()].clone() } }
+    let name = file.replace("_", " ").replace("-", " ").trim().clone()
+    if name == "" { return "New character" }
+    capital(name)
+}
+
+priv fn id_from(name: str) -> str {
+    let out = ""
+    for b in std.bytes.of_str(name.lower()) {
+        if (b >= 97 && b <= 122) || (b >= 48 && b <= 57) { out.push_byte(b) } else if out != "" && !out.ends_with("-") { out.push("-") }
+        if out.len() >= 40 { break }
+    }
+    while out.ends_with("-") { out = out[..out.len() - 1].clone() }
+    // a name without Latin letters still needs a folder of its own
+    if out == "" { "c${std.hash.crc32(std.bytes.of_str(name))}" } else { out }
+}
+
+/// Brings in the character at `path`. One of the same name gets the new files and keeps its conversation, and its
+/// persona too when the new files have none.
+pub fn adopt(f: Places.Files, path: str) -> Known needs { std.sys.Fs } fails { live2d_load.Problem } {
+    let room = MOST_BYTES
+    let low = path.lower()
+    let all: Vec<Brought> = if low.ends_with(".zip") {
+        take_zip(path, mut room)?
+    } else if low.ends_with(".model3.json") {
+        let found: Vec<Brought> = []
+        take_folder(std.path.parent(path) ?? ".", "", 4, mut found, mut room)?
+        found
+    } else {
+        fail stop("Choose a .model3.json or .zip file.")
+    }
+    let wanted: Option<str> = if low.ends_with(".model3.json") { .Some(path[folder_of(path).len()..].clone()) } else { pick_model(all) }
+    let model = wanted ?? fail stop("There is no .model3.json file in it.")
+    // a zip often has everything in a folder
+    let top = ""
+    for b in all { if b.path == ROLE_FILE || b.path.ends_with("/$ROLE_FILE") { top = folder_of(b.path) } }
+    if top == "" && all[0].path != ROLE_FILE { top = folder_of(model) }
+    let role = Role {}
+    let persona = false
+    for b in all {
+        if b.path == "$top$ROLE_FILE" {
+            let text = std.text.from_utf8_lossy(b.bytes)
+            role = std.json.decode<Role>(text) catch { e => fail stop("$ROLE_FILE: ${e.format()}") }
+        }
+        if b.path == "$top$PERSONA_FILE" { persona = true }
+    }
+    if role.model == "" {
+        if !model.starts_with(top) { fail stop("$ROLE_FILE has to lie next to the model.") }
+        role.model = model[top.len()..].clone()
+    }
+    if role.name.trim() == "" { role.name = name_from(path) }
+    let id = id_from(role.name)
+    let (home, fresh, old) = ("${f.characters}/$id", "${f.characters}/.new", "${f.characters}/.old")
+    try {
+        std.sys.Fs.remove_tree(fresh)?
+        std.sys.Fs.remove_tree(old)?
+        for b in all {
+            if !b.path.starts_with(top) { continue }
+            let to = "$fresh/${b.path[top.len()..]}"
+            std.sys.Fs.make_dir_all(std.path.parent(to) ?? fresh)?
+            std.sys.Fs.write(to, b.bytes)?
+        }
+    } catch { e => fail stop("It could not be saved: $e") }
+    if !is_inside(role.model) || !is_model(role.model) { fail stop("$ROLE_FILE: the model has to be a .model3.json file in the same folder.") }
+    let loaded = live2d_load.open("$fresh/${role.model}") catch {
+        e => {
+            std.sys.Fs.remove_tree(fresh) ?? ()
+            fail stop(e.text.replace("$fresh/", ""))
+        }
+    }
+    role.know([x.name.clone() for x in loaded.actor.expressions])
+    try {
+        std.sys.Fs.write("$fresh/$ROLE_FILE", std.bytes.of_str("${std.json.encode_pretty(role)}\n"))?
+        if !persona {
+            let mine = std.sys.Fs.read_text("$home/$PERSONA_FILE") ?? role.persona()
+            std.sys.Fs.write("$fresh/$PERSONA_FILE", std.bytes.of_str(mine))?
+        }
+        if std.sys.Fs.exists(home)? { std.sys.Fs.rename(home, old)? }
+        std.sys.Fs.rename(fresh, home)?
+        std.sys.Fs.remove_tree(old)?
+    } catch { e => fail stop("It could not be saved: $e") }
+    Known { id, name: role.name.clone(), calls_you: role.calls_you.clone() }
+}
+
+/// The same, as the news for the window.
+pub fn adopted(f: Places.Files, path: str) -> Part needs { std.sys.Fs } {
+    match (try adopt(f, path)) {
+        .Ok(who) => .Adopted { who: who.clone(), cast: cast_list(f) }
+        .Err(e) => .NotAdopted { text: e.text.clone() }
+    }
+}
+
+/// Takes the files of a character away. The conversation stays, for when it comes back.
+pub fn dismiss(f: Places.Files, id: str) needs { std.sys.Fs } { if is_id(id) { std.sys.Fs.remove_tree("${f.characters}/$id") ?? () } }
+
+priv fn test_files() -> Places.Files { Places.Files { settings: "/c/settings.json", persona: "/c/persona.md", history: "/d/history.json", camera: "", kept: "", door: "", pictures: "/d/pictures", characters: "/d/characters", chats: "/d/chats" } }
+
+test "names become folders" {
+    assert name_from("/tmp/my_girl.zip") == "My girl" && name_from("Ash.model3.json") == "Ash" && name_from("x/élan.zip") == "Élan"
+    assert id_from("My girl!") == "my-girl" && is_id(id_from("ヘミ")) && !is_id("../x") && !is_id("")
+}
+
+test "paths that lead out are left outside" {
+    for bad in ["../a.png", "/a.png", "a/../b.png", "a\\b.png", "C:a.png", ".hidden/a.png", "__MACOSX/a.png", "run.sh"] { assert !is_wanted(bad) }
+    assert is_wanted("model/a.PNG")
+}
+
+test "what isn't a character is turned down and leaves nothing behind" {
+    provide { std.sys.MemFs } {
+        let f = test_files()
+        std.sys.Fs.make_dir_all("/in")?
+        std.sys.Fs.write("/in/a.model3.json", std.bytes.of_str("{}"))?
+        std.sys.Fs.write("/in/a.zip", std.bytes.of_str("nothing"))?
+        let empty = zip.Archive.new()
+        empty.put("read.txt", std.bytes.of_str("hi"), .Stored)?
+        std.sys.Fs.write("/in/b.zip", empty.to_bytes())?
+        for path in ["/in/a.model3.json", "/in/a.zip", "/in/b.zip", "/in/c.zip", "/in/d.png"] { assert (try adopt(f, path)) is .Err(_) }
+        assert cast_list(f).len() == 1 && cast_list(f)[0].name == "Femme"
+    }
+}
+
+test "a character comes in by file or zip and keeps its persona" {
+    provide { std.sys.MemFs } {
+        let f = test_files()
+        std.sys.Fs.make_dir_all("/in")?
+        for x in sample.files()? { std.sys.Fs.write("/in/${x.name}", x.bytes)? }
+        std.sys.Fs.rename("/in/sample.model3.json", "/in/ann.model3.json")?
+        let who = adopt(f, "/in/ann.model3.json")?
+        assert who.id == "ann" && who.name == "Ann"
+        assert read_role(f, "ann")?.faces.shy == ["Blush"]
+        assert std.sys.Fs.read_text(f.of("ann").persona)?.contains("You are Ann.")
+        std.sys.Fs.write(f.of("ann").persona, std.bytes.of_str("mine"))?
+        let all = zip.Archive.new()
+        all.put("pack/character.json", std.bytes.of_str("{\"name\": \"Ann\", \"model\": \"m/sample.model3.json\", \"calls_you\": \"Boss\"}"), .Deflated)?
+        for x in sample.files()? { all.put("pack/m/${x.name}", x.bytes, .Deflated)? }
+        all.put("pack/run.sh", std.bytes.of_str("no"), .Stored)?
+        std.sys.Fs.write("/in/z.zip", all.to_bytes())?
+        assert adopt(f, "/in/z.zip")?.id == "ann"
+        let r = read_role(f, "ann")?
+        assert r.calls_you == "Boss" && r.model == "m/sample.model3.json" && std.sys.Fs.read_text(f.of("ann").persona)? == "mine"
+        assert !std.sys.Fs.exists("/d/characters/ann/run.sh")? && !std.sys.Fs.exists("/d/characters/ann/ann.model3.json")?
+        assert cast_list(f).len() == 2
+        dismiss(f, "ann")
+        assert cast_list(f).len() == 1
+    }
+}

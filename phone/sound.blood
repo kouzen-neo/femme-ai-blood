@@ -43,26 +43,30 @@ priv fn stream(song: femme_core.Song) -> Option<u64> needs { AAudio } {
     .Some(s)
 }
 
-/// Plays while the last word from `switch` was more than 0, that loud in percent, until it closes. `model` is the file
-/// of her model.
-pub fn play_music(switch: std.sync.Channel<u32>, model: str) needs { AAudio, std.sys.Fs } {
+/// Plays while the last word from `switch` was more than 0, that loud and the music of that character, until it closes.
+pub fn play_music(switch: std.sync.Channel<femme_core.Tune>) needs { AAudio, std.sys.Fs } {
     let song = femme_core.Song { rate: 0, channels: 0, samples: [] }
+    let whose = ""
     let at: u64 = 0
     while (try switch.recv()) is .Ok(first) {
-        let loud = first
-        if loud > 0 && song.samples.len() == 0 { song = femme_core.song_for(model) }
-        while loud > 0 {
+        let tune = first.clone()
+        while tune.loud > 0 {
+            if song.samples.len() == 0 || whose != tune.model {
+                song = femme_core.song_for(tune.model)
+                whose = tune.model.clone()
+                at = 0
+            }
             let s = stream(song) ?? break
             let frame = (song.channels * 2).to_u64()
             loop {
                 match switch.try_recv() {
-                    .Ok(now) => { loud = now }
-                    .Err(.Closed) => { loud = 0 }
+                    .Ok(now) => { tune = now.clone() }
+                    .Err(.Closed) => { tune.loud = 0 }
                     .Err(.Empty) => {}
                 }
-                if loud == 0 { break }
+                if tune.loud == 0 || tune.model != whose { break }
                 let end = std.num.min(at + song.part(), song.samples.len())
-                let wrote = AAudio.write(s, femme_core.quieter(song.samples[at..end], loud), ((end - at) / frame).to_i32(), 1_000_000_000)
+                let wrote = AAudio.write(s, femme_core.quieter(song.samples[at..end], tune.loud), ((end - at) / frame).to_i32(), 1_000_000_000)
                 // headphones were pulled out, or the like: open the new way out
                 if wrote < 0 { break }
                 at += wrote.to_u64() * frame

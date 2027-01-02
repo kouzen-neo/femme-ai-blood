@@ -13,20 +13,29 @@ priv fn players(song: femme_core.Song) -> Vec<std.sys.Command> {
     [move pulse, move pipewire, move alsa]
 }
 
-/// Plays while the last word from `switch` was more than 0, that loud in percent, until it closes. `model` is the file
-/// of her model.
-pub fn play_music(switch: std.sync.Channel<u32>, model: str) needs { std.sys.Process, std.sys.Fs } {
+/// Plays while the last word from `switch` was more than 0, that loud and the music of that character, until it closes.
+pub fn play_music(switch: std.sync.Channel<femme_core.Tune>) needs { std.sys.Process, std.sys.Fs } {
     let song = femme_core.Song { rate: 0, channels: 0, samples: [] }
-    while (try switch.recv()) is .Ok(first) {
-        let loud = first
+    let whose = ""
+    let next: Option<femme_core.Tune> = .None
+    loop {
+        let tune = next ?? ((try switch.recv()).ok() ?? return)
+        next = .None
+        let loud = tune.loud
         if loud == 0 { continue }
-        if song.samples.len() == 0 { song = femme_core.song_for(model) }
+        if song.samples.len() == 0 || whose != tune.model {
+            song = femme_core.song_for(tune.model)
+            whose = tune.model.clone()
+        }
         for command in players(song) {
             let child = std.sys.spawn_io(command, std.sys.SpawnOptions.piped()) catch { _ => continue }
             let at: u64 = 0
             loop {
-                if switch.try_recv() is .Ok(now) { loud = now }
-                if loud == 0 { break }
+                if switch.try_recv() is .Ok(now) {
+                    loud = now.loud
+                    if loud > 0 && now.model != whose { next = .Some(now.clone()) }
+                }
+                if loud == 0 || next is .Some(_) { break }
                 let end = std.num.min(at + song.part(), song.samples.len())
                 // waits while the player has enough
                 if (try child.write_all(femme_core.quieter(song.samples[at..end], loud))) is .Err(_) { break }

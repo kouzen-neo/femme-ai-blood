@@ -5,7 +5,10 @@ namespace femme_core
 const CHAPTER: u64 = 20
 /// At most this many lines go into one chapter.
 const LONGEST: u64 = 60
-const STORY_RULES: str = "You keep the diary of Femme, a bar owner who chats with a guest she calls Darling. You get her diary so far and the lines that came after it. Write the new diary: what happened, what Darling told about themself, promises, running jokes, bets and open topics. Drop what no longer matters. At most 250 words, plain text, in the third person, in the language of the conversation. Answer with the diary only."
+
+priv fn story_rules(r: Role) -> str {
+    "You keep the diary of ${r.name}${if r.about == "" { "" } else { ", ${r.about}" }}, who chats with ${r.you()}. You get the diary so far and the lines that came after it. Write the new diary: what happened, what ${r.you()} told about themself, promises, running jokes${if r.drinks { ", bets" } else { "" }} and open topics. Drop what no longer matters. At most 250 words, plain text, in the third person, in the language of the conversation. Answer with the diary only."
+}
 
 /// The line where the whole conversation begins for the chat server.
 pub fn State.recent(s: State) -> u64 {
@@ -26,10 +29,10 @@ pub fn State.first_sent(s: State) -> u64 {
     if s.settings.summary && s.told < from && from - s.told <= LONGEST { s.told } else { from }
 }
 
-pub fn story_messages(story: str, lines: str) -> Vec<chat_api.Message> {
+pub fn story_messages(r: Role, story: str, lines: str) -> Vec<chat_api.Message> {
     let before = if story == "" { "(empty)" } else { story.clone() }
     [
-        chat_api.Message { role: "system", content: STORY_RULES }
+        chat_api.Message { role: "system", content: story_rules(r) }
         chat_api.Message { role: "user", content: "The diary so far:\n$before\n\nThe lines after it:\n$lines" }
     ]
 }

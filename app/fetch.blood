@@ -26,6 +26,18 @@ priv fn choose() -> Option<str> needs { std.sys.Process } {
     .Some((std.text.from_utf8_lossy(out)).trim_end().clone())
 }
 
+/// The path of a character's file the person picked; empty when they changed their mind.
+priv fn choose_character() -> Option<str> needs { std.sys.Process } {
+    let out: Vec<u8> = if there("zenity") {
+        run("zenity", ["--file-selection", "--title=Add a character", "--file-filter=Characters | *.model3.json *.zip"]) ?? []
+    } else if there("kdialog") {
+        run("kdialog", ["--title", "Add a character", "--getopenfilename", ".", "*.model3.json *.zip"]) ?? []
+    } else {
+        return .None
+    }
+    .Some((std.text.from_utf8_lossy(out)).trim_end().clone())
+}
+
 /// The path of a folder the person picked; empty when they changed their mind.
 fn choose_folder() -> Option<str> needs { std.sys.Process } {
     let out: Vec<u8> = if there("zenity") {
@@ -65,8 +77,8 @@ priv fn made(bytes: [u8]) -> femme_core.Part {
     match move (try femme_core.photo(bytes)) { .Ok(p) => .Photo { photo: move p }, .Err(e) => .NoPhoto { text: "Not sent: ${e.text}" } }
 }
 
-/// Does each errand for a picture, an agent or an update until `errands` closes.
-pub fn fetch(errands: std.sync.Channel<femme_core.Errand>, parts: std.sync.Channel<femme_core.Part>, w: Here, mine: Copy) needs { std.sys.Process, std.sys.Fs } {
+/// Does each errand for a picture, a character, an agent or an update until `errands` closes.
+pub fn fetch(errands: std.sync.Channel<femme_core.Errand>, parts: std.sync.Channel<femme_core.Part>, w: Here, mine: Copy, f: femme_core.Places.Files) needs { std.sys.Process, std.sys.Fs } {
     let later: Vec<femme_core.Errand> = []
     loop {
         let errand = match move (try later.remove(0)) {
@@ -80,6 +92,11 @@ pub fn fetch(errands: std.sync.Channel<femme_core.Errand>, parts: std.sync.Chann
                 }
                 .None => { let _ = parts.try_send(.NoPhoto { text: "Install zenity to choose a file, or paste a picture with Ctrl+V." }) }
             }
+            .Adopt => { let _ = parts.try_send(match choose_character() {
+                .Some("") => .NotAdopted { text: "" }
+                .Some(path) => femme_core.adopted(f, path)
+                .None => .NotAdopted { text: "Install zenity or kdialog to choose a file." }
+            }) }
             .Paste => if copied() is .Some(bytes) { let _ = parts.try_send(made(bytes)) }
             .Agent { agent, what } => { let _ = parts.try_send(w.set_up(agent, what)) }
             .Update { release } => mine.renew(release, errands, mut later, parts)

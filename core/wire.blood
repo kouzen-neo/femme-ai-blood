@@ -21,6 +21,8 @@ pub struct Answer {
     ok: bool = true
     @std.Json(omit_empty: true) error: str = ""
     @std.Json(omit_empty: true) messages: Vec<Said> = []
+    /// Who is in the window.
+    @std.Json(omit_empty: true) name: str = ""
     @std.Json(omit_empty: true) faces: Vec<str> = []
     @std.Json(omit_empty: true) motions: Vec<str> = []
     @std.Json(omit_empty: true) view: str = ""

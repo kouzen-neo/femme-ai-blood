@@ -2,16 +2,15 @@ namespace femme_core
 
 /// A face is a reaction: it passes after this long, also in the middle of a line.
 const FACE_NS: u64 = 3_500_000_000
-/// These look wrong when they last.
-const FLEETING: [str; 3] = ["Wink", "Tongue", "Shock"]
+/// Faces with these in their name look wrong when they last.
+const FLEETING: [str; 4] = ["wink", "tongue", "shock", "surpris"]
 const FLEETING_NS: u64 = 1_400_000_000
 /// No face outlasts the last word by more than this.
 const AFTER_NS: u64 = 1_500_000_000
 /// A longer motion is a show of its own, not a gesture to go with a line.
 const GESTURE_SECONDS: f32 = 15.0
-/// Femme gets sleepy when nobody has said anything for this long.
+/// She gets sleepy when nobody has said anything for this long.
 const SLEEPY_NS: u64 = 180_000_000_000
-const SLEEPY: str = "Sleepy"
 /// How long an agent counts as connected after its last order.
 const AGENT_NS: u64 = 60_000_000_000
 /// A picture is sent again this many lines after it came; then the words about it have to do.
@@ -46,6 +45,9 @@ pub enum Part {
     Refused { text: str }
     Photo { photo: Photo }
     NoPhoto { text: str }
+    /// A character has come in, or why not.
+    Adopted { who: Known, cast: Vec<Known> }
+    NotAdopted { text: str }
     /// How things stand with the agents, and how the last change went.
     Agents { standing: Vec<Standing>, program: str, said: str }
     Update { news: Update.News }
@@ -158,6 +160,8 @@ pub struct Talk {
     /// An agent has read a message and hasn't answered.
     agent_asked: bool = false
     trouble: str = ""
+    /// Why a character who was asked for isn't here.
+    missing: str = ""
     face_until: u64 = 0
     voice: f32 = 0.0
     /// When someone last said something.
@@ -187,7 +191,7 @@ pub fn Talk.hear(mut t: Talk, mut s: State, move line: Line, mut d: door.Door, j
     t.call_off(jobs)
     t.spare.clear()
     t.finish(mut s, now)
-    let heard = t.for_agent(line)
+    let heard = t.for_agent(s.role, line)
     s.log.push(move line)
     s.log_end = -1.0
     t.active_at = now
@@ -211,16 +215,16 @@ pub fn Talk.hear(mut t: Talk, mut s: State, move line: Line, mut d: door.Door, j
 
 /// Who she is and how she writes, and what happened long ago.
 priv fn Talk.rules(t: Talk, s: State) -> str {
-    let out = "${t.persona}\n\n${tag_rules(t.faces, t.gestures)}"
-    let changed = s.settings.character.told()
-    if changed != "" { out.push("\n\nThese wishes of Darling come before what is said above:\n$changed") }
+    let out = "${t.persona}\n\n${tag_rules(s.role, t.faces, t.gestures)}"
+    let changed = s.settings.character.told(s.role)
+    if changed != "" { out.push("\n\nThese wishes of ${s.role.you()} come before what is said above:\n$changed") }
     if s.story != "" { out.push("\n\nYour diary of what happened earlier:\n${s.story}") }
     out
 }
 
 /// A line as agents get it, with the whole path of its picture.
-priv fn Talk.for_agent(t: Talk, l: Line) -> Said {
-    Said { who: match l.who { .You => "You", .Femme => "Femme" }, text: plain(l.text, t.tags), picture: if l.picture == "" { "" } else { "${t.pictures}/${l.picture}" } }
+priv fn Talk.for_agent(t: Talk, r: Role, l: Line) -> Said {
+    Said { who: match l.who { .You => "You", .Her => r.name.clone() }, text: plain(l.text, t.tags), picture: if l.picture == "" { "" } else { "${t.pictures}/${l.picture}" } }
 }
 
 /// Tells the chat server that its answer isn't needed.
@@ -252,7 +256,7 @@ priv fn Talk.give_back(mut t: Talk, mut s: State) {
 
 /// Whether the chat server can write her last line anew.
 pub fn Talk.can_redo(t: Talk, s: State) -> bool {
-    t.server is .Some(_) && !t.asked && !t.speaking && s.log.len() > 0 && s.log[s.log.len() - 1].who is .Femme
+    t.server is .Some(_) && !t.asked && !t.speaking && s.log.len() > 0 && s.log[s.log.len() - 1].who is .Her
 }
 
 /// Asks for another answer in place of the last one.
@@ -260,8 +264,8 @@ pub fn Talk.again(mut t: Talk, mut s: State, jobs: std.sync.Channel<Job>, now: u
     t.finish(mut s, now)
     if !t.can_redo(s) { return }
     let old = move (try s.log.pop()).ok() ?? return
-    let first = s.log.len() == 0 || s.log[s.log.len() - 1].who is .Femme
-    let event = if first { "Say one short thing to Darling first. Not this again: ${old.text}" } else { "" }
+    let first = s.log.len() == 0 || s.log[s.log.len() - 1].who is .Her
+    let event = if first { "Say one short thing to ${s.role.you()} first. Not this again: ${old.text}" } else { "" }
     t.spare.push(move old)
     t.trouble = ""
     t.active_at = now
@@ -294,14 +298,14 @@ pub fn Talk.write_story(mut t: Talk, s: State, jobs: std.sync.Channel<Job>) {
     if t.asked || t.speaking || t.chapter is .Some(_) || s.log.len() < t.chapter_after { return }
     let .Some(server) = t.server else { return }
     let end = s.chapter() ?? return
-    let lines = std.text.join([t.line_of(s.log[i]) for i in s.told..end], "\n")
+    let lines = std.text.join([t.line_of(s.role, s.log[i]) for i in s.told..end], "\n")
     t.chapter = .Some(end)
     t.chapter_turn += 1
-    let _ = jobs.try_send(.Story { turn: t.chapter_turn, urgent: end >= s.told + CHAPTER * 2, server: server.clone(), messages: story_messages(s.story, lines) })
+    let _ = jobs.try_send(.Story { turn: t.chapter_turn, urgent: end >= s.told + CHAPTER * 2, server: server.clone(), messages: story_messages(s.role, s.story, lines) })
 }
 
-priv fn Talk.line_of(t: Talk, l: Line) -> str {
-    let who = match l.who { .You => "Darling", .Femme => "Femme" }
+priv fn Talk.line_of(t: Talk, r: Role, l: Line) -> str {
+    let who = match l.who { .You => r.you_first(), .Her => r.name.clone() }
     "$who: ${plain(l.text, t.tags)}${if l.picture != "" { " (sent a picture)" } else { "" }}"
 }
 
@@ -313,8 +317,8 @@ priv fn Talk.ask(mut t: Talk, mut s: State, event: str, jobs: std.sync.Channel<J
         let pictured = s.log[i].picture != ""
         let fresh = pictured && s.log[i].picture == s.seen_name && s.log.len() - i <= SEES
         messages.push(chat_api.Message {
-            role: match s.log[i].who { .You => "user", .Femme => "assistant" }
-            content: if pictured { "${s.log[i].raw} (Darling sent a picture${if fresh { "" } else { "; it is no longer in view" }}.)".trim().clone() } else { s.log[i].raw.clone() }
+            role: match s.log[i].who { .You => "user", .Her => "assistant" }
+            content: if pictured { "${s.log[i].raw} (${s.role.you_first()} sent a picture${if fresh { "" } else { "; it is no longer in view" }}.)".trim().clone() } else { s.log[i].raw.clone() }
             picture: if fresh { s.seen.clone() } else { [] }
         })
     }
@@ -326,7 +330,7 @@ priv fn Talk.ask(mut t: Talk, mut s: State, event: str, jobs: std.sync.Channel<J
 /// Lets her speak first because of `event`, once until the person writes again.
 pub fn Talk.prompt(mut t: Talk, mut s: State, event: str, mut d: door.Door, jobs: std.sync.Channel<Job>) needs { std.sys.Net } {
     if t.prompted || t.asked || t.agent_asked || t.speaking || t.unread.len() > 0 { return }
-    let whole = "$event Say one short thing to Darling first, as it comes to you."
+    let whole = "$event Say one short thing to ${s.role.you()} first, as it comes to you."
     if t.waiters.len() > 0 {
         let w = t.waiters.remove(0) ?? return
         t.prompted = d.answer(w.from, std.json.encode(Answer { now: "$whole ${situation(mut s)}" }))
@@ -336,6 +340,17 @@ pub fn Talk.prompt(mut t: Talk, mut s: State, event: str, mut d: door.Door, jobs
     }
 }
 
+/// Goes on with another character: what is still on its way to the old one is called off.
+fn Talk.hand_over(mut t: Talk, move next: Talk, jobs: std.sync.Channel<Job>) {
+    t.call_off(jobs)
+    next.turn = t.turn + 1
+    next.chapter_turn = t.chapter_turn + 1
+    next.waiters = std.mem.take(mut t.waiters)
+    next.agent_seen = t.agent_seen
+    next.active_at = t.active_at
+    t = move next
+}
+
 /// Seconds since the last word of either.
 pub fn Talk.quiet(t: Talk, now: u64) -> u64 { if t.active_at == 0 { 0 } else { (now - t.active_at) / 1_000_000_000 } }
 
@@ -343,7 +358,7 @@ pub fn Talk.quiet(t: Talk, now: u64) -> u64 { if t.active_at == 0 { 0 } else { (
 pub fn Talk.touched(mut t: Talk, mut s: State, mut actor: live2d.Actor, spot: Spot, now: u64) {
     t.clicks = if now - t.clicked_at < 2_500_000_000 { t.clicks + 1 } else { 0 }
     t.clicked_at = now
-    let face = react(mut s.heart, spot, t.clicks) ?? return
+    let face = react(mut s.heart, s.role.faces, spot, t.clicks) ?? return
     if s.touches.len() < 20 { s.touches.push(spot) }
     t.active_at = now
     t.dozing = false
@@ -355,14 +370,14 @@ pub fn Talk.touched(mut t: Talk, mut s: State, mut actor: live2d.Actor, spot: Sp
 
 /// How things stand, for whoever writes her next line.
 priv fn situation(mut s: State) -> str {
-    let out = "It is ${s.clock}. ${s.heart.told()}"
+    let out = "It is ${s.clock}. ${s.heart.told(s.role)}"
     let said: Vec<str> = []
     for spot in [Spot.Head, .Face, .Horn, .Ear, .Tail] {
         let n: u32 = 0
         for t in s.touches { if t == spot { n += 1 } }
         if n > 0 { said.push(if n > 1 { "${told(spot)} $n times" } else { told(spot) }) }
     }
-    if said.len() > 0 { out.push(" Just now Darling ${std.text.join(said, " and ")}.") }
+    if said.len() > 0 { out.push(" Just now ${s.role.you()} ${std.text.join(said, " and ")}.") }
     s.touches.clear()
     out
 }
@@ -371,7 +386,7 @@ priv fn situation(mut s: State) -> str {
 priv fn Talk.carry(mut t: Talk, mut s: State, tag: str) -> bool {
     let at = tag.find(":") ?? {
         if tag != "drink" { return false }
-        s.heart.drink()
+        if s.role.drinks { s.heart.drink() }
         return true
     }
     let words = tag[at + 1..]
@@ -404,7 +419,7 @@ priv fn Talk.start(mut t: Talk, mut s: State, raw: str, whole: bool, now: u64) {
     t.speaking = true
     t.faced = false
     t.felt = false
-    s.log.push(Line { who: .Femme, text: "" })
+    s.log.push(Line { who: .Her, text: "" })
 }
 
 /// A piece from the chat server.
@@ -451,7 +466,7 @@ pub fn Talk.take(mut t: Talk, mut s: State, part: Part, now: u64) {
 }
 
 priv fn face_ns(name: str) -> u64 {
-    for f in FLEETING { if f == name { return FLEETING_NS } }
+    for f in FLEETING { if name.lower().contains(f) { return FLEETING_NS } }
     FACE_NS
 }
 
@@ -489,7 +504,7 @@ pub fn Talk.obey(mut t: Talk, mut s: State, mut actor: live2d.Actor, heard: door
 priv fn Talk.do_now(mut t: Talk, mut s: State, mut actor: live2d.Actor, order: Order, now: u64) -> Answer {
     match order {
         .Say { text, face, motion } => {
-            if t.asked { return refusal("Femme is answering already") }
+            if t.asked { return refusal("${s.role.name} is answering already") }
             if text.trim() == "" { return refusal("the text is empty") }
             let raw = text.trim().clone()
             for (names, name, kind) in [(t.motions.clone(), motion.clone(), "motion"), (t.faces.clone(), face.clone(), "expression")] {
@@ -532,11 +547,11 @@ priv fn Talk.do_now(mut t: Talk, mut s: State, mut actor: live2d.Actor, order: O
         }
         .Forget { text } => if s.heart.forget(text) == 0 { refusal("nothing she remembers has these words") } else { Answer {} }
         .History { count } => {
-            let all: Vec<Said> = [t.for_agent(l) for l in s.log]
+            let all: Vec<Said> = [t.for_agent(s.role, l) for l in s.log]
             let from = if all.len() > count { all.len() - count } else { 0 }
             Answer { messages: all[from..all.len()].to_vec() }
         }
-        .State => Answer { faces: t.faces.clone(), motions: t.motions.clone(), view: if s.camera.full_body { "full" } else { "close" }, persona: t.rules(s), now: "It is ${s.clock}. ${s.heart.told()}" }
+        .State => Answer { name: s.role.name.clone(), faces: t.faces.clone(), motions: t.motions.clone(), view: if s.camera.full_body { "full" } else { "close" }, persona: t.rules(s), now: "It is ${s.clock}. ${s.heart.told(s.role)}" }
     }
 }
 
@@ -554,7 +569,7 @@ pub fn Talk.go_on(mut t: Talk, mut s: State, mut actor: live2d.Actor, mut d: doo
     if t.speaking || t.active_at == 0 { t.active_at = now }
     if t.dozing != (now - t.active_at > SLEEPY_NS) {
         t.dozing = !t.dozing
-        actor.wear(if t.dozing { actor.expression(SLEEPY) } else { .None })
+        actor.wear(if t.dozing { (if s.role.faces.sleepy.len() > 0 { actor.expression(s.role.faces.sleepy[0]) } else { .None }) } else { .None })
     }
     let done = false
     let open: f32 = 0.0
@@ -565,7 +580,7 @@ pub fn Talk.go_on(mut t: Talk, mut s: State, mut actor: live2d.Actor, mut d: doo
             if t.faces.contains(tag) {
                 if t.faced { continue }
                 t.faced = true
-                if !t.felt && after_face(tag) is .Some((f, by)) { s.heart.nudge(f, by) }
+                if !t.felt && s.role.faces.mood(tag) is .Some((f, by)) { s.heart.nudge(f, by) }
             }
             t.react(mut actor, tag, now)
         }
@@ -587,10 +602,12 @@ pub fn Talk.go_on(mut t: Talk, mut s: State, mut actor: live2d.Actor, mut d: doo
     }
     s.answering = t.asked || t.agent_asked || t.speaking
     s.can_redo = t.can_redo(s)
-    s.status = if t.trouble != "" {
+    s.status = if t.missing != "" {
+        "The character could not be loaded: ${t.missing}"
+    } else if t.trouble != "" {
         "AI failed: ${t.trouble}"
     } else if (t.asked || t.agent_asked) && !t.speaking {
-        "Femme is typing…"
+        "${s.role.name} is typing…"
     } else if t.server.is_none() && t.waiters.len() == 0 && (t.agent_seen == 0 || now - t.agent_seen > AGENT_NS) {
         if s.settings.api.key != "" && s.settings.api.model == "" { "Choose a model in Settings." } else { "No AI connected. Add one in Settings." }
     } else {

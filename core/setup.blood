@@ -9,7 +9,7 @@ pub fn setup(path: str, trouble: str, way: Option<(u64, u64)>, mut v: ui.View<As
     let small = v.style(ui.Style { font: ui.Font.sized(13.0, ui.FACE_REGULAR), color: .Some(ink(MUTED)) })
     v.col("setup", ui.Box { w: .Fill, h: .Fill, pad: ui.Insets.all(PAD), gap: 12.0, style: v.style(ui.Style { bg: .Some(ink(BACK)) }) }) { mut v =>
         v.text("title", "Where is the model?", title)
-        v.text("what", "Download it, or choose the folder with Femme.model3.json", small)
+        v.text("what", "Download Femme, or choose a folder with a model", small)
         v.field("path", "/home/me/Femme", path, ui.FieldSpec { h: .Fixed(42.0), style: v.style(field_style()) }) { move text => Ask.Path { text: move text } }
         v.on_key(.Enter, ui.Mods {}, .Open)
         v.row("do", ui.Box { w: .Fill, h: .Hug, gap: 10.0, align: .Center }) { mut v =>

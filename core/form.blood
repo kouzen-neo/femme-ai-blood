@@ -2,9 +2,9 @@
 namespace femme_core
 
 @derive(Copy, Eq)
-pub enum Tab { Ai, Agents, Femme, Display, Sound, Memory }
+pub enum Tab { Ai, Agents, Character, Display, Sound, Memory }
 
-const TABS: [(Tab, str); 6] = [(.Ai, "AI"), (.Agents, "Agents"), (.Femme, "Femme"), (.Display, "Display"), (.Sound, "Sound"), (.Memory, "Memory")]
+const TABS: [(Tab, str); 6] = [(.Ai, "AI"), (.Agents, "Agents"), (.Character, "Character"), (.Display, "Display"), (.Sound, "Sound"), (.Memory, "Memory")]
 
 fn Tab.name(t: Tab) -> str {
     for (tab, name) in TABS { if tab == t { return name.clone() } }
@@ -28,7 +28,7 @@ pub struct Form {
     /// How the list or the test went.
     said: str = ""
     busy: bool = false
-    /// What Femme remembers, each broken to fit `width`.
+    /// What she remembers, each broken to fit `width`.
     notes: Vec<Vec<str>> = []
     said_lines: Vec<str> = []
     /// Empty until the computer was looked at.
@@ -38,10 +38,17 @@ pub struct Form {
     setting_up: bool = false
     agents_said: str = ""
     agents_lines: Vec<str> = []
+    /// A new character is on the way in, and how that went.
+    adopting: bool = false
+    cast_said: str = ""
+    cast_lines: Vec<str> = []
+    /// Asks whether the files of this character may really go.
+    leaving: str = ""
     priv width: f32 = 0.0
     priv wrapped: Vec<str> = []
     priv wrapped_said: str = ""
     priv wrapped_agents: str = ""
+    priv wrapped_cast: str = ""
 }
 
 /// How many models are listed at once.
@@ -49,7 +56,6 @@ const LISTED: u64 = 30
 const SMALL: f32 = 13.0
 const URL_HINT: str = "https://api.example.com/v1"
 const MODEL_HINT: str = "Name of the model"
-const NAME_HINT: str = "Darling"
 const WISHES_HINT: str = "For example: loves cats, talks about music"
 /// The widest the settings get when they have the whole window.
 const FORM_MOST: f32 = 560.0
@@ -80,6 +86,15 @@ pub fn Form.take(mut f: Form, part: Part) {
             f.said = if names.len() == 1 { "1 model. Tap it to use it." } else { "${names.len()} models. Pick one, or type to narrow the list." }
         }
         .Tested => f.said = "It works."
+        .Adopted { who, .. } => {
+            f.adopting = false
+            f.set.become(who.id)
+            f.cast_said = "${who.name} is here."
+        }
+        .NotAdopted { text } => {
+            f.adopting = false
+            f.cast_said = text.clone()
+        }
         .Refused { text } => f.said = "Failed: $text"
         _ => {}
     }
@@ -119,6 +134,10 @@ pub fn Form.wrap_notes(mut f: Form, notes: Vec<str>, p: Places, measure: |str, f
     if width != f.width || f.wrapped_agents != f.agents_said {
         f.wrapped_agents = f.agents_said.clone()
         f.agents_lines = wrap(f.agents_said, width) { t => measure(t, SMALL) }
+    }
+    if width != f.width || f.wrapped_cast != f.cast_said {
+        f.wrapped_cast = f.cast_said.clone()
+        f.cast_lines = wrap(f.cast_said, width) { t => measure(t, SMALL) }
     }
     f.width = width
 }
@@ -168,7 +187,7 @@ fn form(s: State, f: Form, p: Places, mut v: ui.View<Msg>) {
             match f.tab {
                 .Ai => ai_tab(s, f, k, mut v)
                 .Agents => agents_tab(f, k, mut v)
-                .Femme => femme_tab(f, k, mut v)
+                .Character => character_tab(s, f, k, mut v)
                 .Display => {
                     choices(f, .TextSize, "Text size", k, mut v)
                     choices(f, .Bar, "Background", k, mut v)
@@ -242,7 +261,7 @@ priv fn ai_tab(s: State, f: Form, k: Inks, mut v: ui.View<Msg>) {
         }
     }
     if fit.len() > LISTED { v.text("more", "and ${fit.len() - LISTED} more", k.label) }
-    choices(f, .Context, "Messages she reads each time", k, mut v)
+    choices(f, .Context, "Messages read each time", k, mut v)
     choices(f, .Summary, "Summarize older messages", k, mut v)
 }
 
@@ -271,12 +290,34 @@ priv fn agents_tab(f: Form, k: Inks, mut v: ui.View<Msg>) {
     }
 }
 
-priv fn femme_tab(f: Form, k: Inks, mut v: ui.View<Msg>) {
-    v.text("name_label", "She calls you", k.label)
-    v.field("name", NAME_HINT, f.set.character.name, ui.FieldSpec { h: .Fixed(42.0), style: k.field }) { move text => Msg.Name { text: move text } }
-    v.text("wishes_label", "More about her", k.label)
+priv fn character_tab(s: State, f: Form, k: Inks, mut v: ui.View<Msg>) {
+    v.col("cast", ui.Box { w: .Fill, h: .Hug, gap: 2.0 }) { mut v =>
+        for n in 0..s.cast.len() {
+            let who = s.cast[n]
+            v.row_ix(n, ui.Box { w: .Fill, h: .Hug, gap: 8.0, align: .Center }) { mut v =>
+                if f.leaving != "" && f.leaving == who.id {
+                    v.text_box("ask", "Remove ${who.name}?", .Fill, .Hug, k.body)
+                    v.button_styled("keep", "Keep", k.quiet, .KeepThem)
+                    v.button_styled("go", "Remove", k.go, .DismissNow)
+                } else {
+                    v.button_box("pick", who.name, .Fill, .Hug, if who.id == f.set.who { k.picked } else { k.pick }, .Become { who: who.id.clone() })
+                    if who.id != "" && who.id != s.settings.who { v.button_styled("remove", "Remove", k.quiet, .Dismiss { who: who.id.clone() }) }
+                }
+            }
+        }
+    }
+    v.row("new", ui.Box { w: .Fill, h: .Hug, pad: ui.Insets.xy(0.0, 4.0), gap: 8.0, align: .Center }) { mut v =>
+        v.button_styled("add", "Add a character", k.quiet, .Adopt)
+        if f.adopting { v.text("wait", "One moment…", k.label) }
+    }
+    v.col("cast_said", ui.Box { w: .Fill, h: .Hug, gap: 2.0 }) { mut v =>
+        for n in 0..f.cast_lines.len() { v.col_ix(n, ui.Box { h: .Hug }) { mut v => v.text("line", f.cast_lines[n], k.label) } }
+    }
+    v.text("name_label", "Calls you", k.label)
+    v.field("name", s.name_hint(), f.set.character.name, ui.FieldSpec { h: .Fixed(42.0), style: k.field }) { move text => Msg.Name { text: move text } }
+    v.text("wishes_label", "More about the character", k.label)
     v.field("wishes", WISHES_HINT, f.set.character.notes, ui.FieldSpec { h: .Fixed(42.0), style: k.field }) { move text => Msg.Wishes { text: move text } }
-    choices(f, .Manner, "Character", k, mut v)
+    choices(f, .Manner, "Temper", k, mut v)
     choices(f, .Language, "Language", k, mut v)
     choices(f, .Length, "Answers", k, mut v)
     choices(f, .First, "Speaks first after silence", k, mut v)
@@ -300,7 +341,7 @@ priv fn memory_tab(s: State, f: Form, k: Inks, mut v: ui.View<Msg>) {
             if s.log.len() > 0 { v.button_styled("clear", "Clear", k.quiet, .Clear) }
         }
     }
-    v.text("notes_label", "What Femme remembers", k.label)
+    v.text("notes_label", "What ${s.role.name} remembers", k.label)
     if f.notes.len() == 0 { v.text("none", "Nothing yet.", k.body) }
     v.col("notes", ui.Box { w: .Fill, h: .Hug, gap: 8.0 }) { mut v =>
         for n in 0..f.notes.len() {
@@ -342,4 +383,10 @@ test "each provider keeps what was filled in" {
     assert !f.busy && f.models.len() == 0 && f.api.url == "u"
     f.choose("gemini")
     assert f.api.model == "g"
+}
+
+test "someone new is chosen once they are in" {
+    let f = Form { adopting: true }
+    f.take(.Adopted { who: Known { id: "ann", name: "Ann" }, cast: [] })
+    assert !f.adopting && f.set.who == "ann" && f.cast_said == "Ann is here."
 }
