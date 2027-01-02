@@ -23,7 +23,7 @@ body:
     attributes:
       label: Version of Femme
       description: At the bottom of Settings > Display.
-      placeholder: 0.2.0
+      placeholder: 0.2.1
     validations:
       required: true
   - type: dropdown
