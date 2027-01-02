@@ -2,9 +2,9 @@
 namespace femme_core
 
 @derive(Copy, Eq)
-pub enum Tab { Ai, Agents, Character, Display, Sound, Memory }
+pub enum Tab { Ai, Agents, Models, Character, Display, Sound, Memory }
 
-const TABS: [(Tab, str); 6] = [(.Ai, "AI"), (.Agents, "Agents"), (.Character, "Character"), (.Display, "Display"), (.Sound, "Sound"), (.Memory, "Memory")]
+const TABS: [(Tab, str); 7] = [(.Ai, "AI"), (.Agents, "Agents"), (.Models, "Models"), (.Character, "Character"), (.Display, "Display"), (.Sound, "Sound"), (.Memory, "Memory")]
 
 fn Tab.name(t: Tab) -> str {
     for (tab, name) in TABS { if tab == t { return name.clone() } }
@@ -44,12 +44,17 @@ pub struct Form {
     cast_lines: Vec<str> = []
     /// Asks whether the files of this character may really go.
     leaving: str = ""
+    /// Free space on both sides of a tab's name, so that all fit.
+    priv tab_pad: f32 = 8.0
     priv width: f32 = 0.0
     priv wrapped: Vec<str> = []
     priv wrapped_said: str = ""
     priv wrapped_agents: str = ""
     priv wrapped_cast: str = ""
 }
+
+/// What can be added, as the settings say it. The first is not for the phone, where a file comes without its neighbors.
+const FORMATS: [str; 4] = [".model3.json with its files next to it", ".zip with a .model3.json and its files", "Live2D Cubism 3 to 5.2 (.moc3)", "Not supported: Cubism 2 (.moc), .cmo3, .vrm"]
 
 /// How many models are listed at once.
 const LISTED: u64 = 30
@@ -89,7 +94,7 @@ pub fn Form.take(mut f: Form, part: Part) {
         .Adopted { who, .. } => {
             f.adopting = false
             f.set.become(who.id)
-            f.cast_said = "${who.name} is here."
+            f.cast_said = "${who.name} was added. Save to switch."
         }
         .NotAdopted { text } => {
             f.adopting = false
@@ -127,6 +132,11 @@ pub fn Form.wrap_notes(mut f: Form, notes: Vec<str>, p: Places, measure: |str, f
         f.wrapped = notes.clone()
         f.notes = [wrap(n, width - 80.0) { t => measure(t, BODY_SIZE) } for n in notes]
     }
+    if width != f.width {
+        let names: f32 = 0.0
+        for (_, name) in TABS { names += measure(name, SMALL) * 1.05 }
+        f.tab_pad = std.f32.clamp((width - names) / (TABS.len() * 2).to_f32(), 3.0, 8.0)
+    }
     if width != f.width || f.wrapped_said != f.said {
         f.wrapped_said = f.said.clone()
         f.said_lines = wrap(f.said, width) { t => measure(t, SMALL) }
@@ -151,8 +161,8 @@ pub fn Form.key_hint(f: Form, saved: Settings) -> str {
 @derive(Copy)
 priv struct Inks { head: ui.StyleId, label: ui.StyleId, body: ui.StyleId, quiet: ui.StyleId, chosen: ui.StyleId, go: ui.StyleId, field: ui.StyleId, pick: ui.StyleId, picked: ui.StyleId, tab: ui.StyleId, here: ui.StyleId }
 
-priv fn inks(mut v: ui.View<Msg>) -> Inks {
-    let tab = ui.Style { bg: .Some(ui.Color.clear()), hover_bg: .Some(ui.Color.clear()), font: ui.Font.sized(14.0, ui.FACE_MEDIUM), color: .Some(ink(MUTED)), hover_color: .Some(ink(TEXT)), pad: ui.Insets.xy(8.0, 8.0) }
+priv fn inks(f: Form, mut v: ui.View<Msg>) -> Inks {
+    let tab = ui.Style { bg: .Some(ui.Color.clear()), hover_bg: .Some(ui.Color.clear()), font: ui.Font.sized(SMALL, ui.FACE_MEDIUM), color: .Some(ink(MUTED)), hover_color: .Some(ink(TEXT)), pad: ui.Insets.xy(f.tab_pad, 8.0) }
     let small = ui.Style { pad: ui.Insets.xy(10.0, 9.0), ..quiet_button() }
     Inks {
         head: v.style(ui.Style { font: ui.Font.sized(BODY_SIZE, ui.FACE_MEDIUM), color: .Some(ink(TEXT)) })
@@ -172,7 +182,7 @@ priv fn inks(mut v: ui.View<Msg>) -> Inks {
 fn form(s: State, f: Form, p: Places, mut v: ui.View<Msg>) {
     let high = if p.beside { p.chat_h } else { p.stage_h + p.chat_h }
     let title = v.style(ui.Style { font: ui.Font.sized(18.0, ui.FACE_MEDIUM), color: .Some(ink(TEXT)) })
-    let k = inks(mut v)
+    let k = inks(f, mut v)
     v.key(.Escape, ui.Mods {}, .Leave)
     v.col("settings", ui.Box { w: .Fixed(form_width(p)), h: .Fixed(high), pad: ui.Insets.all(PAD), gap: 12.0, style: v.style(arriving()) }) { mut v =>
         v.row("top", ui.Box { w: .Fill, h: .Hug, gap: 10.0, align: .Center }) { mut v =>
@@ -180,13 +190,14 @@ fn form(s: State, f: Form, p: Places, mut v: ui.View<Msg>) {
             v.button_styled("leave", "Cancel", k.quiet, .Leave)
             v.button_styled("save", "Save", k.go, .Save)
         }
-        v.row("tabs", ui.Box { w: .Fill, h: .Hug, gap: 2.0 }) { mut v =>
+        v.row("tabs", ui.Box { w: .Fill, h: .Hug }) { mut v =>
             for (tab, name) in TABS { if tab != .Agents || !s.touch_screen { v.button_styled(name, name, if tab == f.tab { k.here } else { k.tab }, .Tab { tab }) } }
         }
         v.scroll(f.tab.name(), ui.Box { w: .Fill, h: .Fill, gap: 8.0, style: v.style(ui.Style { fade_enter: true }) }) { mut v =>
             match f.tab {
                 .Ai => ai_tab(s, f, k, mut v)
                 .Agents => agents_tab(f, k, mut v)
+                .Models => models_tab(s, f, k, mut v)
                 .Character => character_tab(s, f, k, mut v)
                 .Display => {
                     choices(f, .TextSize, "Text size", k, mut v)
@@ -290,7 +301,8 @@ priv fn agents_tab(f: Form, k: Inks, mut v: ui.View<Msg>) {
     }
 }
 
-priv fn character_tab(s: State, f: Form, k: Inks, mut v: ui.View<Msg>) {
+/// Who can be in the window, and how others get in.
+priv fn models_tab(s: State, f: Form, k: Inks, mut v: ui.View<Msg>) {
     v.col("cast", ui.Box { w: .Fill, h: .Hug, gap: 2.0 }) { mut v =>
         for n in 0..s.cast.len() {
             let who = s.cast[n]
@@ -307,15 +319,23 @@ priv fn character_tab(s: State, f: Form, k: Inks, mut v: ui.View<Msg>) {
         }
     }
     v.row("new", ui.Box { w: .Fill, h: .Hug, pad: ui.Insets.xy(0.0, 4.0), gap: 8.0, align: .Center }) { mut v =>
-        v.button_styled("add", "Add a character", k.quiet, .Adopt)
+        v.button_styled("add", "Add a model", k.quiet, .Adopt)
         if f.adopting { v.text("wait", "One moment…", k.label) }
     }
     v.col("cast_said", ui.Box { w: .Fill, h: .Hug, gap: 2.0 }) { mut v =>
         for n in 0..f.cast_lines.len() { v.col_ix(n, ui.Box { h: .Hug }) { mut v => v.text("line", f.cast_lines[n], k.label) } }
     }
-    v.text("name_label", "Calls you", k.label)
+    v.text("formats_label", "Supported", k.label)
+    for n in 0..FORMATS.len() { if n > 0 || !s.touch_screen { v.col_ix(n, ui.Box { h: .Hug }) { mut v => v.text("format", FORMATS[n], k.body) } } }
+}
+
+/// What is set for the one who is chosen.
+priv fn character_tab(s: State, f: Form, k: Inks, mut v: ui.View<Msg>) {
+    let name = ""
+    for who in s.cast { if who.id == f.set.who { name = who.name.clone() } }
+    v.text("name_label", "$name calls you", k.label)
     v.field("name", s.name_hint(), f.set.character.name, ui.FieldSpec { h: .Fixed(42.0), style: k.field }) { move text => Msg.Name { text: move text } }
-    v.text("wishes_label", "More about the character", k.label)
+    v.text("wishes_label", "More about $name", k.label)
     v.field("wishes", WISHES_HINT, f.set.character.notes, ui.FieldSpec { h: .Fixed(42.0), style: k.field }) { move text => Msg.Wishes { text: move text } }
     choices(f, .Manner, "Temper", k, mut v)
     choices(f, .Language, "Language", k, mut v)
@@ -388,5 +408,5 @@ test "each provider keeps what was filled in" {
 test "someone new is chosen once they are in" {
     let f = Form { adopting: true }
     f.take(.Adopted { who: Known { id: "ann", name: "Ann" }, cast: [] })
-    assert !f.adopting && f.set.who == "ann" && f.cast_said == "Ann is here."
+    assert !f.adopting && f.set.who == "ann" && f.cast_said == "Ann was added. Save to switch."
 }

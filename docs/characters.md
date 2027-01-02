@@ -1,11 +1,13 @@
 # Characters
 
-Femme is built in. Others come in with **Settings > Character > Add a character**, on Linux and Android. Choose one and press **Save**; each has their own conversation, mood, memory and music.
+Femme is built in. Others come in with **Settings > Models > Add a model**, on Linux and Android. Choose one and press **Save**; each has their own conversation, mood, memory and music.
 
 You can add:
 
 - a `.model3.json` of a Live2D model, with its files next to it (on Android as a zip)
 - a `.zip` with such a model, and with the two files below if you like
+
+Models made for Cubism 3 to 5.2 work (`.moc3`). Cubism 2 (`.moc`), files of the Cubism Editor (`.cmo3`) and other kinds such as `.vrm` don't.
 
 On Linux this needs `zenity` or `kdialog`. Only add models that you may use.
 

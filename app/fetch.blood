@@ -29,9 +29,9 @@ priv fn choose() -> Option<str> needs { std.sys.Process } {
 /// The path of a character's file the person picked; empty when they changed their mind.
 priv fn choose_character() -> Option<str> needs { std.sys.Process } {
     let out: Vec<u8> = if there("zenity") {
-        run("zenity", ["--file-selection", "--title=Add a character", "--file-filter=Characters | *.model3.json *.zip"]) ?? []
+        run("zenity", ["--file-selection", "--title=Add a model", "--file-filter=Models | *.model3.json *.zip"]) ?? []
     } else if there("kdialog") {
-        run("kdialog", ["--title", "Add a character", "--getopenfilename", ".", "*.model3.json *.zip"]) ?? []
+        run("kdialog", ["--title", "Add a model", "--getopenfilename", ".", "*.model3.json *.zip"]) ?? []
     } else {
         return .None
     }
