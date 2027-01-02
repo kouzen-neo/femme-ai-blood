@@ -36,6 +36,8 @@ Without a graphics card, the software renderer of Mesa 23.2 and older leaves her
 
 ## Music
 
+It plays from the first start on, at half the volume. **Music** over her head turns it off, and **Settings > Sound** sets how loud it is.
+
 The music needs `pacat`, `pw-cat` or `aplay`. It comes with the model. Put another `music.wav` (16-bit, one or two channels) in the folder of the model to hear that instead; it is played over and over. Without one she has a quiet loop of her own.
 
 ## Updates

@@ -169,7 +169,7 @@ priv fn inks(f: Form, mut v: ui.View<Msg>) -> Inks {
         label: v.style(ui.Style { font: ui.Font.sized(SMALL, ui.FACE_REGULAR), color: .Some(ink(MUTED)) })
         body: v.style(ui.Style { font: body_font(), color: .Some(ink(TEXT)) })
         quiet: v.style(small)
-        chosen: v.style(ui.Style { color: .Some(ink(ACCENT)), hover_color: .Some(ink(ACCENT)), border: .Some(ink(ACCENT)), ..small })
+        chosen: v.style(chosen(small))
         go: v.style(main_button())
         field: v.style(field_style())
         pick: v.style(ui.Style { font: body_font(), color: .Some(ink(TEXT)), hover_color: .Some(ink(ACCENT)), pad: ui.Insets.xy(14.0, 8.0) })
@@ -303,7 +303,9 @@ priv fn agents_tab(f: Form, k: Inks, mut v: ui.View<Msg>) {
 
 /// Who can be in the window, and how others get in.
 priv fn models_tab(s: State, f: Form, k: Inks, mut v: ui.View<Msg>) {
-    v.col("cast", ui.Box { w: .Fill, h: .Hug, gap: 2.0 }) { mut v =>
+    let person = ui.Style { font: body_font(), color: .Some(ink(TEXT)), pad: ui.Insets.xy(14.0, 9.0), ..quiet_button() }
+    let (other, here) = (v.style(person), v.style(chosen(person)))
+    v.col("cast", ui.Box { w: .Fill, h: .Hug, gap: 6.0 }) { mut v =>
         for n in 0..s.cast.len() {
             let who = s.cast[n]
             v.row_ix(n, ui.Box { w: .Fill, h: .Hug, gap: 8.0, align: .Center }) { mut v =>
@@ -312,7 +314,7 @@ priv fn models_tab(s: State, f: Form, k: Inks, mut v: ui.View<Msg>) {
                     v.button_styled("keep", "Keep", k.quiet, .KeepThem)
                     v.button_styled("go", "Remove", k.go, .DismissNow)
                 } else {
-                    v.button_box("pick", who.name, .Fill, .Hug, if who.id == f.set.who { k.picked } else { k.pick }, .Become { who: who.id.clone() })
+                    v.button_box("pick", who.name, .Fill, .Hug, if who.id == f.set.who { here } else { other }, .Become { who: who.id.clone() })
                     if who.id != "" && who.id != s.settings.who { v.button_styled("remove", "Remove", k.quiet, .Dismiss { who: who.id.clone() }) }
                 }
             }

@@ -42,8 +42,10 @@ const KEEP_NS: u64 = 1_000_000_000
 pub fn fit_text(mut s: State, width: |str, f32| -> f32) {
     let p = s.places()
     let size = s.settings.text_size
-    let room = p.chat_w - (if s.companion { 40.0 } else { PAD * 2.0 })
+    let all = p.chat_w - (if s.companion { 40.0 } else { PAD * 2.0 })
     for i in 0..s.log.len() {
+        // what the person wrote stands on the right and leaves the left free
+        let room = if s.log[i].who is .You { all * 0.85 } else { all }
         if s.log[i].width == room && s.log[i].size == size && s.log[i].broken == s.log[i].text.len() { continue }
         s.log[i].lines = wrap(s.log[i].text, room) { t => width(t, size) }
         s.log[i].width = room
@@ -59,12 +61,14 @@ pub fn fit_text(mut s: State, width: |str, f32| -> f32) {
 pub fn follow(mut w: ui.Scene<Msg>, mut s: State, now: u64) -> bool {
     let log = log_id()
     let range = w.scroll_range_of(log) ?? return false
+    let resized = range.height != s.log_h
+    s.log_h = range.height
     let at = w.scroll_of(log)
     let more = range.most - at
     // glides after the words; a whole conversation that has just been opened is there at once
     let moved = range.most > s.log_end && at >= s.log_end - 2.0 && (if more > s.h { w.eph.scroll_by(log, more, range.most, now) } else { w.eph.scroll_wheel_notch(log, more, range.most, now) })
     s.log_end = range.most
-    moved
+    moved || resized
 }
 
 /// Seconds away before she says something on return, and before a start counts as coming back.
@@ -146,6 +150,31 @@ priv fn straighten(mut rgba: [u8]) {
         }
         i += 4
     }
+}
+
+/// How far up from its lower edge the picture fades, in points.
+const FADE: f32 = 56.0
+
+/// Lets the lowest `high` rows go out softly, less when only a little of her is `below` them.
+priv fn fade_out(mut rgba: [u8], w: u32, h: u32, high: f32, below: f32) {
+    let much = std.f32.clamp(below / high, 0.0, 1.0)
+    if much == 0.0 { return }
+    let rows = std.num.min(high.to_u64(), h.to_u64())
+    for r in 0..rows {
+        let f = (r.to_f32() + 0.5) / rows.to_f32()
+        // starts and ends gently
+        let keep = ((1.0 - much * (1.0 - f * f * (3.0 - 2.0 * f))) * 256.0).to_u32()
+        let row = (h.to_u64() - 1 - r) * w.to_u64() * 4
+        for x in 0..w.to_u64() { rgba[row + x * 4 + 3] = (rgba[row + x * 4 + 3].to_u32() * keep / 256).to_u8() }
+    }
+}
+
+test "she fades only where she goes on below the picture" {
+    let px: Vec<u8> = Vec.filled(4 * 8, 255u8)
+    fade_out(mut px, 1, 8, 4.0, -3.0)
+    assert px[31] == 255
+    fade_out(mut px, 1, 8, 4.0, 90.0)
+    assert px[31] < 20 && px[19] > 230 && px[15] == 255 && px[28] == 255
 }
 
 /// The character and everything around her, between the window or the phone's screen and the model.
@@ -417,6 +446,7 @@ pub fn Scene.step(mut c: Scene, mut s: State, jobs: std.sync.Channel<Job>, parts
     c.talk.write_story(s, jobs)
     s.watch_words(now)
     let p = s.places()
+    c.size.room = if s.companion { 0.0 } else { TOOLS }
     s.heart.pass(if gone > 1 { gone.to_f32() } else { dt })
     let age = (now - c.born).to_f32() / 1.0e9
     c.actor.pose(s.heart.pose(age))
@@ -455,8 +485,12 @@ pub fn Scene.step(mut c: Scene, mut s: State, jobs: std.sync.Channel<Job>, parts
     // nothing of this on the desktop
     let clear = s.settings.bar || s.companion
     let near = if s.companion { 0.0 } else { c.near }
-    c.painter.paint(c.actor.rig, w, h, seen.view(near, c.size, w.to_f32(), h.to_f32()), if clear { [0.0, 0.0, 0.0, 0.0] } else { back }, mut c.picture) catch { e => fail drawing(e) }
+    let size = Extent { room: c.size.room * scale, ..c.size }
+    let v = seen.view(near, size, w.to_f32(), h.to_f32())
+    c.painter.paint(c.actor.rig, w, h, v, if clear { [0.0, 0.0, 0.0, 0.0] } else { back }, mut c.picture) catch { e => fail drawing(e) }
     if clear { straighten(mut c.picture) }
+    // above the conversation she fades where the picture cuts her off
+    if !p.beside { fade_out(mut c.picture, w, h, FADE * scale, v.y - size.bottom * v.scale - h.to_f32()) }
     true
 }
 

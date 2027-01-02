@@ -30,6 +30,9 @@ fn quiet_button() -> ui.Style {
     }
 }
 
+/// The same button for what is on or chosen.
+fn chosen(s: ui.Style) -> ui.Style { ui.Style { color: .Some(ink(ACCENT)), hover_color: .Some(ink(ACCENT)), border: .Some(ink(ACCENT)), ..s } }
+
 fn main_button() -> ui.Style {
     ui.Style {
         bg: .Some(ink(ACCENT)), hover_bg: .Some(ui.Color.over_srgb(ink(ACCENT), ink(0xffffff), 0.12)), color: .Some(ink(BACK))
@@ -79,7 +82,7 @@ priv fn stage(s: State, p: Places, mut v: ui.View<Msg>) {
         v.row("tools", ui.Box { w: .Fill, h: .Hug, pad: ui.Insets.all(PAD), gap: 10.0, align: .Center }) { mut v =>
             let quiet = v.style(quiet_button())
             v.button_styled("view", if s.camera.full_body { "Close up" } else { "Full body" }, quiet, .View)
-            v.button_styled("music", if s.music { "Music on" } else { "Music off" }, quiet, .Music)
+            v.button_styled("music", "Music", if s.music { v.style(chosen(quiet_button())) } else { quiet }, .Music)
             if !s.touch_screen && p.stage_w > 440.0 { v.button_styled("companion", "Companion", quiet, .Companion) }
             if !s.form.open { v.button_styled("settings", "Settings", quiet, .Settings) }
         }
@@ -108,8 +111,9 @@ fn on_her(mut v: ui.View<Msg>) {
 
 priv fn chat(s: State, p: Places, mut v: ui.View<Msg>) {
     v.col("chat", ui.Box { w: .Fixed(p.chat_w), h: .Fixed(p.chat_h), pad: ui.Insets.all(PAD), gap: 12.0, style: v.style(ui.Style { fade_enter: true }) }) { mut v =>
-        v.scroll("log", ui.Box { w: .Fill, h: .Fill, gap: 16.0 }) { mut v =>
-            for i in 0..s.log.len() { bubble(s, i, mut v) }
+        v.scroll("log", ui.Box { w: .Fill, h: .Fill, style: v.style(ui.Style { scroll_fade_top: 24u8 }) }) { mut v =>
+            // a short conversation stands at the bottom, next to the message field
+            v.col("lines", ui.Box { w: .Fill, h: .Hug, min_h: s.log_h, gap: 16.0, justify: .End }) { mut v => for i in 0..s.log.len() { bubble(s, i, mut v) } }
         }
         let small = v.style(ui.Style { font: ui.Font.sized(13.0, ui.FACE_REGULAR), color: .Some(ink(MUTED)) })
         let status = if s.attach_trouble != "" { s.attach_trouble.clone() } else if s.status != "" { s.status.clone() } else { s.heart.label() }
@@ -149,10 +153,11 @@ const PICTURE: f32 = 220.0
 
 priv fn bubble(s: State, i: u64, mut v: ui.View<Msg>) {
     let last = i + 1 == s.log.len()
-    v.col_ix(i, ui.Box { w: .Fill, h: .Hug, gap: 4.0, style: v.style(arriving()) }) { mut v =>
+    let side: ui.Align = if s.log[i].who is .You { .End } else { .Start }
+    v.col_ix(i, ui.Box { w: .Fill, h: .Hug, gap: 4.0, align: side, style: v.style(arriving()) }) { mut v =>
         let name = v.style(ui.Style { font: ui.Font.sized(13.0, ui.FACE_MEDIUM), color: .Some(ink(MUTED)) })
         v.text("who", match s.log[i].who { .You => "You", .Her => s.role.name.clone() }, name)
-        v.col("text", ui.Box { w: .Fill, h: .Hug, gap: 4.0 }) { mut v =>
+        v.col("text", ui.Box { w: .Hug, h: .Hug, gap: 4.0 }) { mut v =>
             if s.log[i].thumb.w > 0 { v.image("photo", s.log[i].thumb.size(PICTURE), s.log[i].thumb.image) }
             else if s.log[i].picture != "" { v.text("photo", "Picture", name) }
             if s.log[i].text != "" {
@@ -163,7 +168,7 @@ priv fn bubble(s: State, i: u64, mut v: ui.View<Msg>) {
         v.on_click(.Pick { line: i })
         let newest = last && s.log[i].who is .Her && !s.answering
         if (newest || s.picked == .Some(i)) && s.log[i].text != "" {
-            v.row("tools", ui.Box { w: .Fill, h: .Hug, gap: 14.0, style: v.style(ui.Style { fade_enter: true }) }) { mut v =>
+            v.row("tools", ui.Box { w: .Hug, h: .Hug, gap: 14.0, style: v.style(ui.Style { fade_enter: true }) }) { mut v =>
                 let word = v.style(ui.Style { bg: .Some(ui.Color.clear()), hover_bg: .Some(ui.Color.clear()), font: ui.Font.sized(13.0, ui.FACE_REGULAR), color: .Some(ink(MUTED)), hover_color: .Some(ink(TEXT)), pad: ui.Insets.xy(0.0, 6.0) })
                 v.button_styled("copy", if s.copied == .Some(i) { "Copied" } else { "Copy" }, word, .Copy { line: i })
                 if newest && s.can_redo { v.button_styled("again", "Try again", word, .Again) }

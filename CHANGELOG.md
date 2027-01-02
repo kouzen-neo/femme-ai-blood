@@ -8,7 +8,10 @@ All notable changes to Femme, newest first.
 - **Femme isn't alone any more.** Settings > Models adds other characters from a Live2D model or a zip, and switches between them while Femme runs. Each has their own persona, conversation, mood, memory and music. See
   [Characters](docs/characters.md).
 
-### Other
+### Look
+- Her head is free of the buttons, and on the phone she and the oldest line fade instead of being cut off.
+- What you write stands on the right, and a short conversation stays next to the message field.
+- **Music** is highlighted while it plays. In a new installation it plays from the start, at half the volume.
 - A new icon, taken from her model.
 
 ## 0.2.0 (2027-01-01)

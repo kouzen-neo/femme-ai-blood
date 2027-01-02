@@ -146,7 +146,8 @@ const FIRST_SETTINGS: str = r#"{
   "fps": 60,
   "texture": 4096,
   "bar": true,
-  "speaks_first": true
+  "speaks_first": true,
+  "volume": 50
 }
 "#
 
@@ -203,9 +204,12 @@ pub fn write_camera(f: Places.Files, c: Camera) -> bool needs { std.sys.Fs } {
     (try write_own(f.camera, std.bytes.of_str(std.json.encode(c)))) is .Ok(_)
 }
 
+/// The music plays from the first start on.
+const FIRST_KEPT: str = r#"{"music":true}"#
+
 /// Her mood, her memory and the music switch. A damaged file stops the start, so that her memory isn't written over.
 pub fn read_kept(f: Places.Files) -> Kept needs { std.sys.Fs } fails { live2d_load.Problem } {
-    let text = read_or_start(f.kept, "{}")?
+    let text = read_or_start(f.kept, FIRST_KEPT)?
     std.json.decode<Kept>(text) catch { e => fail live2d_load.Problem { text: "${f.kept}: ${e.format()}" } }
 }
 

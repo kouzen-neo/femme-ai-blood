@@ -202,6 +202,8 @@ pub struct State {
     focused: bool = true
     /// How far the conversation could scroll in the last frame. Below zero: go to the end.
     log_end: f32 = 0.0
+    /// The height of what is seen of the conversation.
+    log_h: f32 = 0.0
 }
 
 /// Where things go: side by side, or one above the other in a narrow window.
@@ -209,6 +211,9 @@ pub struct State {
 pub struct Places { top: f32, stage_w: f32, stage_h: f32, chat_w: f32, chat_h: f32, beside: bool }
 
 pub const PAD: f32 = 20.0
+
+/// The row of buttons over the character, with the space around it.
+const TOOLS: f32 = PAD + 42.0
 
 pub fn places(w: f32, h: f32) -> Places {
     if w >= 720.0 {
