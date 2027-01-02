@@ -6,7 +6,7 @@ All notable changes to Femme, newest first.
 
 ### Characters
 - **Femme isn't alone any more.** Settings > Models adds other characters from a Live2D model or a zip, and switches between them while Femme runs. Each has their own persona, conversation, mood, memory and music. See
-  [Characters](docs/characters.md).
+  [Characters](https://github.com/kouzen-neo/femme-ai-blood/blob/main/docs/characters.md).
 
 ### Look
 - Her head is free of the buttons, and on the phone she and the oldest line fade instead of being cut off.
